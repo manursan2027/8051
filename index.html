@@ -7020,6 +7020,20 @@ void main(void)
 })(globalThis);
 </script>
 <script>
+/* Histórico de versiones: lo muestran la ayuda de la aplicación y el manual */
+(function (g) {
+'use strict';
+g.HISTORIAL = [
+  ['1.5', 'Placa de ejemplo e histórico', ['Anexo del manual con la descripción de una placa de ejemplo: módulos, conectores, cableados y comprobación.', 'Esquema eléctrico completo de la placa, dividido en 14 figuras.', 'Órdenes renombradas: «Abrir .uvproj» y «Exportar como .uvproj».', 'Histórico de versiones en el menú Ayuda y al final del manual.']],
+  ['1.4', 'Ensamblador ampliado', ['Macros con el signo %, con parámetros, condiciones, repeticiones y operaciones con textos.', 'Orden de los operadores corregido en las expresiones del ensamblador y en las condiciones #if.', 'Comprobación de la zona de memoria de cada operando.', 'Condiciones de colocación de los segmentos: BITADDRESSABLE, INBLOCK, INPAGE, PAGE y AT.', 'Nombres para los registros con EQU y control $NOMOD51.', 'Reloj del puerto serie en modo 0 en el simulador.', 'Cableado preparado para una placa con pantalla LCD.', 'Seis ejemplos nuevos: LCD de la placa, ascensor, tres en raya, dos ondas simultáneas, macros y ocho salidas por el puerto serie. En total, 58.']],
+  ['1.3', 'Grabación más segura', ['Comparación del modelo de chip, el cristal y los periodos por ciclo con el proyecto antes de borrar el chip.', 'Rechazo de cabeceras inexistentes y de archivos HEX con un final incorrecto.', 'Saltos correctos en el límite superior de la memoria.', 'Aviso cuando una variable coincide con un banco de registros en uso.', 'Opción para detener la compilación si dos reservas ocupan la misma memoria.']],
+  ['1.2', 'Revisión del ensamblador y del simulador', ['Rechazo de direcciones, tamaños y controles no válidos, y de archivos dañados o incompletos.', 'Instrucción INC DPTR corregida en el simulador y comprobación de todas las instrucciones con un segundo modelo.', 'Duración real de los caracteres del puerto serie y pérdida de los que no se leen a tiempo.', 'Modo de 6 periodos por ciclo y directiva EXITM.', 'Tamaño, suma de control y capacidad del chip visibles antes de grabar.', 'Aviso cuando no se pueden guardar los cambios y adaptación a pantallas estrechas.']],
+  ['1.1', 'Optimizador y aspectos', ['Tres niveles de optimización y código más compacto.', 'Nueve combinaciones de colores, y ajuste de la letra, la separación y las esquinas.', 'Manual ampliado con la historia de la familia 8051, ejercicios con soluciones y una práctica guiada de localización de errores.']],
+  ['1.0', 'Primera versión', ['Editor, compilador de C, ensamblador, simulador con depurador y grabación por USB.', 'Placa virtual con LED, displays, pantallas, teclados, sensores, motores y otros componentes.', 'Apertura de proyectos .uvproj y .Uv2, y uso de objetos y bibliotecas ya compilados.', 'Multitarea y 37 modelos o familias de chips.', 'Terminal serie, analizador lógico, calculadoras y generadores de código.', 'Grabación sin apagar la placa.', 'Curso, test de repaso, 52 ejemplos y manual en PDF.']]
+];
+})(globalThis);
+</script>
+<script>
 /* Curso breve y preguntas de repaso */
 (function (g) {
 'use strict';
@@ -7927,6 +7941,7 @@ X.help = () => big(ask('Guía rápida', `<div class="scr" style="padding:10px 14
 <p><b>Proyectos .uvproj y .Uv2.</b> Elija la carpeta que contiene el .uvproj, o arrástrela a la ventana. Se abre una copia: los originales no cambian. También se admiten objetos y bibliotecas ya compilados (.OBJ y .LIB): impórtelos y llame a sus funciones desde C.</p>
 <p><b>Herramientas.</b> Calculadoras de temporizadores, baudios y retardos, y generadores de caracteres, dibujos, imágenes y melodías que insertan el código hecho.</p>
 <p><b>Grabar sin apagar.</b> En el menú Grabar, «Preparar un programa para grabar sin apagar» da la rutina que hay que añadir al programa. Después, marque «Sin apagar la placa» al grabar.</p>
+<p><b>Versiones de la aplicación.</b> En el menú Ayuda, «Histórico de versiones» indica lo que incluye cada una.</p>
 <p><b>Copias.</b> Los proyectos se guardan solos en este navegador. Use Exportar, o Guardar en una carpeta, para tener una copia en su disco.</p></div>`, 'Cerrar', null, ''));
 Object.assign(I, { MENU, drawNav, big, choose, tool, copy, sl, setT, env, needDbg, isA, isC, symbols, clean, tools: T, evalShow: show, points });
 applyFont(); applySz(); I.buildBoard();
@@ -8112,7 +8127,8 @@ const mh = X.more.Herramientas; X.more.Herramientas = () => [['Imágenes y texto
 const VERSION = '1.5', PDF = 'Manual-8051.pdf', WEB = 'https://manursan2027.github.io/8051/';
 const manual = () => { const here = location.protocol === 'file:' ? [`<p><a href="${PDF}" target="_blank">Abrir la copia de este ordenador</a>. Debe estar en la misma carpeta que la aplicación.</p>`, WEB + PDF] : ['', PDF]; return I.ask('Manual de la aplicación', `<p>Guía completa en PDF: uso de la aplicación, introducción al 8051 y sus variantes, programación en C y ensamblador y explicación de todos los ejemplos.</p><p><a id="mdl" class="lnk" href="${here[1]}" download="${PDF}" target="_blank" rel="noopener">Descargar el manual en PDF</a></p>${here[0]}`, 'Cerrar', null, ''); };
 const about = () => I.ask('Acerca de', `<p><b>IDE 8051</b>, versión ${VERSION}</p><p>Editor, compilador de C, ensamblador, simulador y grabador por USB para microcontroladores 8051.</p><p>Incluye ${EJEMPLOS.length} ejemplos y admite ${Object.keys(BUILD51.DEVICES).length} modelos o familias de chips. Los proyectos se guardan solo en este navegador.</p>`, 'Cerrar', null, '');
-X.more.Ayuda = () => [['Manual en PDF…', '', manual], ['Acerca de…', '', about]];
+const hist = () => I.ask('Histórico de versiones', `<div tabindex="0" style="max-width:620px;max-height:60vh;overflow:auto">${HISTORIAL.map(([v, t, l]) => `<p><b>Versión ${v}.</b> ${I.esc(t)}</p><ul style="margin:2px 0 10px;padding-left:20px">${l.map(x => `<li>${I.esc(x)}</li>`).join('')}</ul>`).join('')}</div>`, 'Cerrar', null, '');
+X.more.Ayuda = () => [['Manual en PDF…', '', manual], ['Histórico de versiones…', '', hist], ['Acerca de…', '', about]];
 Object.assign(I, { manual, VERSION }); Object.assign(I.tools, { image, melody, hotTool }); Object.assign(I, { preset }); I.buildBoard(); I.bt(I.btab);
 })();
 </script>
