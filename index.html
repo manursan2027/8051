@@ -1505,8 +1505,8 @@ class DcMotor { // velocidad con inercia de 0,2 s; el sensor da un pulso bajo po
   }
 }
 class Dac8 { // guarda la forma de onda que sale por el puerto
-  reset() { this.log = []; this.v = -1; }
-  step(b, c, cpu) { const v = b.bus(c.port); if (v === this.v) return; this.v = v; this.log.push(cpu.cycles, v); if (this.log.length > 60000) this.log.splice(0, 20000); }
+  reset() { this.log = []; this.cut = 0; this.v = -1; }
+  step(b, c, cpu) { const v = b.bus(c.port); if (v === this.v) return; this.v = v; this.log.push(cpu.cycles, v); if (this.log.length > 60000) { this.log.splice(0, 20000); this.cut += 20000; } }
   // muestras de los últimos ms milisegundos, con disparo en la subida por el punto medio
   view(cpu, ms, n) {
     const L = this.log, k = cpu.o.fosc / 12000, W = ms * k, end = cpu.cycles, mx = L.length ? Math.max(...L.slice(-4000).filter((_, i) => i & 1)) : 0, mn = L.length ? Math.min(...L.slice(-4000).filter((_, i) => i & 1)) : 0, mid = (mx + mn) / 2, up = [];
@@ -3754,9 +3754,10 @@ class Stc89 {
   }
   async recv(ms) {
     const end = Date.now() + ms;
-    for (;;) { const p = this.extract(); if (p) return p; this.chk(); const left = end - Date.now(); if (left <= 0) throw new Error('El microcontrolador no responde'); const d = await this.tr.read(Math.min(left, 200)); if (d) this.buf.push(...d); }
+    for (;;) { const p = this.extract(); if (p) return p; this.chk(); const left = end - Date.now(); if (left <= 0) throw Object.assign(new Error('El microcontrolador no responde'), { mudo: true }); const d = await this.tr.read(Math.min(left, 200)); if (d) this.buf.push(...d); }
   }
-  async cmd(data, expect, ms) { await this.tr.write(frame(data)); const r = await this.recv(ms || 15000); if (r[0] !== expect) throw new Error(`Respuesta inesperada (0x${r[0].toString(16)}) al comando 0x${data[0].toString(16)}`); return r; }
+  // lo que haya llegado antes de enviar una orden no puede ser su respuesta: se descarta (por ejemplo, una confirmación repetida)
+  async cmd(data, expect, ms) { this.buf = []; for (let i = 0; i < 50 && await this.tr.read(0); i++); await this.tr.write(frame(data)); const r = await this.recv(ms || 15000); if (r[0] !== expect) throw new Error(`Respuesta inesperada (0x${r[0].toString(16)}) al comando 0x${data[0].toString(16)}`); return r; }
   async sync() {
     for (;;) {
       this.chk(); await this.tr.write(Uint8Array.of(0x7F)); const d = await this.tr.read(30); if (!d) continue;
@@ -3797,7 +3798,8 @@ class Stc89 {
       const d = new Array(128).fill(0); for (let i = 0; i < 128 && a + i < bin.length; i++) d[i] = bin[a + i];
       ui.status(`${info.model}: grabando ${Math.min(a + 128, bin.length)} de ${bin.length} bytes`);
       fase = `al grabar la dirección ${a.toString(16).toUpperCase().padStart(4, '0')}H`;
-      for (let k = 1; ; k++) { const r = await this.cmd([0, 0, 0, a >> 8, a & 255, 0, 128, ...d], 0x80); if (r[1] === sum(d)) break; if (k === 3) throw new Error('Error de verificación: el bloque no coincide después de tres intentos'); }
+      for (let k = 1; ; k++) { let r; try { r = await this.cmd([0, 0, 0, a >> 8, a & 255, 0, 128, ...d], 0x80, 5000); } catch (e) { if (!e.mudo || k === 3) throw e; continue; } // sin confirmación: se repite el mismo bloque
+        if (r[1] === sum(d)) break; if (k === 3) throw new Error('Error de verificación: el bloque no coincide después de tres intentos'); }
       ui.progress(Math.min(1, (a + 128) / bin.length));
     }
     } catch (e) { throw new Error(`${e.message}. Ha ocurrido ${fase}: el programa del chip está incompleto. El cargador no se borra; apague y encienda la placa y vuelva a grabar`); }
@@ -4025,8 +4027,8 @@ const put = (o, r) => {
   for (const k of Object.keys(o)) if (!SKIP.has(k) && !(k in r)) delete o[k]; // apareció después de la instantánea
   for (const k in r) { const v = r[k]; if (v && v.pages) v.pages.forEach((p, i) => o[k].set(p, i << 8)); else if (v && v.nested && o[k] && o[k].nested === true) put(o[k], v.nested); else if (ArrayBuffer.isView(v) && o[k] && o[k].length === v.length) o[k].set(v); else o[k] = cp(v); }
 };
-function snap(cpu, old) { const b = cpu.board; return { cpu: grab(cpu, old && old.cpu), b: b && { b: grab(b), lcd: grab(b.lcd), i2c: grab(b.i2c), dev: Object.fromEntries(Object.entries(b.dev).map(([k, d]) => [k, grab(d)])), n: b.cut + b.log.length } }; }
-function restore(cpu, s) { put(cpu, s.cpu); const b = cpu.board; if (b && s.b) { put(b, s.b.b); put(b.lcd, s.b.lcd); put(b.i2c, s.b.i2c); for (const k in s.b.dev) if (b.dev[k]) put(b.dev[k], s.b.dev[k]); const n = Math.max(0, s.b.n - b.cut); if (b.log.length > n) b.log.length = n; } }
+function snap(cpu, old) { const b = cpu.board; return { cpu: grab(cpu, old && old.cpu), b: b && { b: grab(b), lcd: grab(b.lcd), i2c: grab(b.i2c), dev: Object.fromEntries(Object.entries(b.dev).map(([k, d]) => [k, grab(d)])), n: b.cut + b.log.length, dn: Object.fromEntries(Object.entries(b.dev).filter(([, d]) => d.log).map(([k, d]) => [k, d.cut + d.log.length])) } }; }
+function restore(cpu, s) { put(cpu, s.cpu); const b = cpu.board; if (b && s.b) { put(b, s.b.b); put(b.lcd, s.b.lcd); put(b.i2c, s.b.i2c); for (const k in s.b.dev) if (b.dev[k]) put(b.dev[k], s.b.dev[k]); const rec = (o, m) => { const n = Math.max(0, m - o.cut); if (o.log.length > n) o.log.length = n; }; rec(b, s.b.n); for (const k in s.b.dn) if (b.dev[k]) rec(b.dev[k], s.b.dn[k]); } }
 // ================= exportar =================
 function vcd(log, sig, fosc, end) { // sig: [{n, b}]
   const ns = 12e9 / fosc, id = i => String.fromCharCode(33 + i), o = ['$timescale 1ns $end', '$scope module IDE8051 $end', ...sig.map((s, i) => `$var wire 1 ${id(i)} ${s.n.replace('.', '_')} $end`), '$upscope $end', '$enddefinitions $end']; let last = null;
@@ -7040,7 +7042,7 @@ void main(void)
 (function (g) {
 'use strict';
 g.HISTORIAL = [
-  ['1.6', 'Validación y seguridad de la grabación', ['Aviso cuando una variable de C con _at_ ocupa un banco de registros en uso o la memoria de otra variable.', 'Hasta tres intentos por bloque durante la grabación. Si se interrumpe, se indica en qué punto y qué hacer.', 'Rechazo de objetos cortados entre dos registros y de los que contienen datos o ajustes fuera de su segmento.', 'Dos pestañas abiertas ya no pierden un proyecto si guardan en el mismo instante.', 'Aviso en el simulador cuando la pila retrocede por debajo de la dirección 00H.', 'RAM externa de la placa en las opciones del proyecto, aplicada al compilar, al simular y antes de grabar.', 'Más de 16 000 comprobaciones automáticas nuevas y registro de incidencias.']],
+  ['1.6', 'Validación y seguridad de la grabación', ['Aviso cuando una variable de C con _at_ ocupa un banco de registros en uso o la memoria de otra variable.', 'Hasta tres intentos por bloque durante la grabación. También se repite un bloque si no llega su confirmación. Si se interrumpe, se indica en qué punto y qué hacer.', '«Paso atrás» restaura también la gráfica del convertidor DAC.', 'Rechazo de objetos cortados entre dos registros y de los que contienen datos o ajustes fuera de su segmento.', 'Dos pestañas abiertas ya no pierden un proyecto si guardan en el mismo instante.', 'Aviso en el simulador cuando la pila retrocede por debajo de la dirección 00H.', 'RAM externa de la placa en las opciones del proyecto, aplicada al compilar, al simular y antes de grabar.', 'Más de 17 000 comprobaciones automáticas nuevas y registro de incidencias.']],
   ['1.5', 'Placa de ejemplo e histórico', ['Anexo del manual con la descripción de una placa de ejemplo: módulos, conectores, cableados y comprobación.', 'Esquema eléctrico completo de la placa, dividido en 14 figuras.', 'Órdenes renombradas: «Abrir .uvproj» y «Exportar como .uvproj».', 'Histórico de versiones en el menú Ayuda y al final del manual.']],
   ['1.4', 'Ensamblador ampliado', ['Macros con el signo %, con parámetros, condiciones, repeticiones y operaciones con textos.', 'Orden de los operadores corregido en las expresiones del ensamblador y en las condiciones #if.', 'Comprobación de la zona de memoria de cada operando.', 'Condiciones de colocación de los segmentos: BITADDRESSABLE, INBLOCK, INPAGE, PAGE y AT.', 'Nombres para los registros con EQU y control $NOMOD51.', 'Reloj del puerto serie en modo 0 en el simulador.', 'Cableado preparado para una placa con pantalla LCD.', 'Seis ejemplos nuevos: LCD de la placa, ascensor, tres en raya, dos ondas simultáneas, macros y ocho salidas por el puerto serie. En total, 58.']],
   ['1.3', 'Grabación más segura', ['Comparación del modelo de chip, el cristal y los periodos por ciclo con el proyecto antes de borrar el chip.', 'Rechazo de cabeceras inexistentes y de archivos HEX con un final incorrecto.', 'Saltos correctos en el límite superior de la memoria.', 'Aviso cuando una variable coincide con un banco de registros en uso.', 'Opción para detener la compilación si dos reservas ocupan la misma memoria.']],
