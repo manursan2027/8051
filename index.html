@@ -3377,7 +3377,7 @@ void main(void)
         case '+': contador++; break;
         case '-': contador--; break;
         case 'r': contador = 0; break;
-        default:  printf("Tecla no valida: %c\\n", c); continue;
+        default:  printf("Tecla desconocida: %c\\n", c); continue;
         }
         printf("contador = %d  (0x%04X)\\n", contador, contador);
     }
@@ -3563,8 +3563,8 @@ sbit disp1=P1^6;					// Pin que activa el display 1
 sbit swtu=P3^2;						//Entrada del pulsador
 sbit swtd=P3^3;						//Entrada del pulsador
 
-char linea1[17]={ "Hello World!!!  " };
-char linea2[17]={ "Display:        " };
+char linea1[17]={ "Hola, mundo!!!  " };
+char linea2[17]={ "Cuenta:         " };
 
 unsigned char j,k,l,m,cnt,cnt2,shift;  //Variables del programa
 unsigned char num[10]={0xC0,0xF9,0xA4,0xB0,0x99,0x92,0x82,0xF8,0x80,0x90};
@@ -3829,7 +3829,7 @@ void main(void)
     eeprom(EE_GRABAR, EE_BASE, veces >> 8);
     eeprom(EE_GRABAR, EE_BASE + 1, veces);
 
-    printf("Arranque numero %u\\n", veces + 1);
+    printf("Arranques: %u\\n", veces + 1);
     P1 = ~(veces + 1);           /* en binario en los LED */
     while (1);
 }
