@@ -61,7 +61,7 @@ progress{width:100%}.nodbg .dbg{display:none!important}
 #menu{display:flex;background:var(--bar);padding:0 4px;border-bottom:1px solid var(--line);position:relative;flex:none}#menu>button{border:0;background:none;border-radius:0;padding:4px 10px}#menu>button.on,#menu>button:hover{background:var(--sel)}
 #mpop{position:fixed;z-index:20;background:var(--pane);border:1px solid var(--line);border-radius:0 0 5px 5px;box-shadow:0 6px 18px #0004;padding:4px 0;min-width:260px;max-height:85vh;overflow:auto}#mpop button{display:flex;width:100%;justify-content:space-between;gap:24px;border:0;background:none;border-radius:0;padding:4px 14px;text-align:left}#mpop button:hover:not(:disabled),#mpop button:focus{background:var(--sel);outline:0}#mpop kbd{font:inherit;color:var(--dim)}#mpop hr{border:0;border-top:1px solid var(--line);margin:4px 0}
 .rz{flex:none;z-index:3}.rz.v{width:5px;margin:0 -2px;cursor:col-resize}.rz.h{height:5px;margin:-2px 0;cursor:row-resize}.rz:hover,.rz.on{background:var(--acc)}
-#menu::after{content:"IDE 8051  ·  versión 1.5";margin-left:auto;align-self:center;padding-right:8px;white-space:nowrap;color:var(--dim);font-size:11px}
+#menu::after{content:"IDE 8051  ·  versión 1.6";margin-left:auto;align-self:center;padding-right:8px;white-space:nowrap;color:var(--dim);font-size:11px}
 #gut div.bp.co::before{background:var(--wn)}#gut div.bp.of::before{background:none;border:2px solid var(--er)}#gut div.bm::after{content:"⚑";position:absolute;left:18px;color:var(--acc);font-size:12px}#gut div.pc::after{content:"▶"!important;color:var(--wn)!important}#gut div.cov{box-shadow:inset -4px 0 var(--ok)}#gut div.nco{box-shadow:inset -4px 0 var(--er)}
 #ac{position:absolute;z-index:5;background:var(--pane);border:1px solid var(--line);border-radius:4px;box-shadow:0 4px 12px #0004;font:12px/1.6 var(--mono);max-height:190px;overflow:auto;min-width:170px}#ac div{padding:0 8px;cursor:pointer;white-space:pre}#ac div.on{background:var(--sel)}#ac i{font-style:normal;color:var(--dim);margin-left:12px}
 .brk{position:absolute;pointer-events:none;border:1px solid var(--acc);border-radius:2px}#tip{position:fixed;z-index:9;background:var(--bar);border:1px solid var(--line);border-radius:4px;padding:2px 7px;font:12px/1.5 var(--mono);pointer-events:none;white-space:pre}
@@ -808,9 +808,11 @@ function assemble(mods, opts) {
   // Un mismo byte con dos nombres (EQU, DATA, BIT) no reserva nada y no se señala.
   function overlaps() {
     const own = { data: [], xdata: [], bit: [] }, say = new Set(), nom = o => o.w ? `${o.mod}, línea ${o.w.line}` : o.mod;
-    const put = (sp, a, r, tx) => { const o = own[sp][a]; if (o && o !== r) { if (!say.has(r)) { say.add(r); errors.push({ file: r.w ? r.w.file : '', line: r.w ? r.w.line : 0, sev: opts.strict ? 'error' : 'warning', msg: `la reserva pisa ${tx} ya reservado en ${nom(o)}` }); } } else own[sp][a] = r; };
-    const nb = 8 * Math.max(banks, opts.banks || 1); for (const r of abs) if ((r.sp === 'data' || r.sp === 'idata') && r.n && r.w && !M[r.m].cs && r.a < nb) errors.push({ file: r.w.file, line: r.w.line, sev: opts.strict ? 'error' : 'warning', msg: `la reserva ocupa el registro R${r.a & 7} del banco ${r.a >> 3}, que el programa utiliza` });
-    for (const r of abs) if (r.sp !== 'code' && r.w && !M[r.m].cs) for (let a = r.a; a < r.a + r.n; a++) {
+    const put = (sp, a, r, tx) => { const o = own[sp][a]; if (o && o !== r) { if (!say.has(r)) { say.add(r); errors.push({ file: r.w ? r.w.file : '', line: r.w ? r.w.line : 0, sev: opts.strict ? 'error' : 'warning', msg: `${que(r)} pisa ${tx}, que ya se usa en ${nom(o)}` }); } } else own[sp][a] = r; };
+    // las variables de C con _at_ se identifican por su línea en el fuente
+    const at = (opts.ats || []).slice(), rows = []; for (const r of abs) { if (!r.w) continue; if (!M[r.m].cs) { rows.push(r); continue; } const k = at.findIndex(x => x.sp === r.sp && x.a === r.a); if (k >= 0 && r.n) { const x = at.splice(k, 1)[0]; rows.push({ ...r, w: { file: x.file, line: x.line }, mod: x.file, v: x.name }); } }
+    const que = r => r.v ? `la variable '${r.v}'` : 'la reserva', nb = 8 * Math.max(banks, opts.banks || 1); for (const r of rows) if ((r.sp === 'data' || r.sp === 'idata') && r.n && r.a < nb) errors.push({ file: r.w.file, line: r.w.line, sev: opts.strict ? 'error' : 'warning', msg: `${que(r)} ocupa el registro R${r.a & 7} del banco ${r.a >> 3}, que el programa utiliza` });
+    for (const r of rows) if (r.sp !== 'code') for (let a = r.a; a < r.a + r.n; a++) {
       if (r.sp === 'xdata') put('xdata', a, r, 'XDATA ' + hxa(a, 4)); else if (r.sp === 'bit') { const b = own.data[0x20 + (a >> 3)]; if (b && b !== r) { own.bit[a] = b; } put('bit', a, r, `el bit ${hxa(0x20 + (a >> 3), 2)}.${a & 7}`); }
       else { put('data', a, r, 'la dirección ' + hxa(a, 2)); if (a >= 0x20 && a < 0x30) for (let k = 0; k < 8; k++) put('bit', (a - 0x20) * 8 + k, r, `el bit ${hxa(a, 2)}.${k}`); }
     }
@@ -1048,7 +1050,7 @@ class Cpu {
   rbitL(b) { return b < 128 ? this.iram[0x20 + (b >> 3)] >> (b & 7) & 1 : this.rdL(b & 0xF8) >> (b & 7) & 1; }
   wbit(b, v) { const a = b < 128 ? 0x20 + (b >> 3) : b & 0xF8, m = 1 << (b & 7), o = this.rdL(a); this.wr(a, v ? o | m : o & ~m); }
   push(v) { const s = this.sfr[0x81] = this.sfr[0x81] + 1 & 255; if (s > this.maxSp) this.maxSp = s; if (!s || s >= this.o.ram) this.warn = 'Desbordamiento de la pila'; else this.iram[s] = v; }
-  pop() { const s = this.sfr[0x81]; const v = s < this.o.ram ? this.iram[s] : 0xFF; this.sfr[0x81] = s - 1 & 255; return v; }
+  pop() { const s = this.sfr[0x81]; if (!s) this.say('p', 'la pila ha retrocedido por debajo de la dirección 00H: hay más POP o RET que PUSH o llamadas'); const v = s < this.o.ram ? this.iram[s] : 0xFF; this.sfr[0x81] = s - 1 & 255; return v; }
   call(a, ret) { this.shadow.push({ from: this.ipc, to: a, sp: this.sfr[0x81] }); if (this.shadow.length > 200) this.shadow.shift(); this.push(ret & 255); this.push(ret >> 8); this.pc = a; this.depth++; }
   ret() { const h = this.pop(), l = this.pop(); this.pc = h << 8 | l; this.shadow.pop(); this.depth--; }
   // ---- temporizadores ----
@@ -1989,12 +1991,12 @@ g.LIB51.H['rtx51tny.h'] = H; g.RTX51 = { src, asm, LEVELS };
 'use strict';
 const TY = ['CODE', 'XDATA', 'DATA', 'IDATA', 'BIT'], hx = (v, n) => g.ASM51.hxa(v, n);
 function parse(b) { // devuelve los módulos del archivo
-  const mods = []; let i = 0, m = null; if (![0x02, 0x2C, 0x70].includes(b[0])) throw new Error('no es un archivo OMF51');
+  const mods = []; let i = 0, m = null, open = false; if (![0x02, 0x2C, 0x70].includes(b[0])) throw new Error('no es un archivo OMF51');
   while (i + 3 <= b.length) {
     const t = b[i], n = b[i + 1] | b[i + 2] << 8; if (!n || i + 3 + n > b.length) { if (t === 0 || t === 0xFF) { i++; continue; } throw new Error('archivo OMF51 incompleto'); }
     const r = b.subarray(i + 3, i + 2 + n); let s = t + (n & 255) + (n >> 8); for (let k = 0; k < n; k++) s += b[i + 3 + k]; if (s & 255) throw new Error(`suma de comprobación incorrecta en ${hx(i, 4)}`); i += 3 + n;
     let p = 0; const by = () => { if (p >= r.length) throw new Error(`archivo OMF51 no válido: registro ${hx(t, 2)} truncado`); return r[p++]; }, wd = () => by() | by() << 8, nm = () => { const k = by(); let s = ''; for (let j = 0; j < k; j++) s += String.fromCharCode(by()); return s; };
-    if (t === 0x02) { m = { name: nm(), segs: new Map(), ext: new Map(), pub: [], data: [], fix: [] }; mods.push(m); continue; } if (t === 0x26 || t === 0x28 || t === 0x2A) break; if (!m) continue;
+    if (t === 0x02) { m = { name: nm(), segs: new Map(), ext: new Map(), pub: [], data: [], fix: [] }; if (open) throw new Error(`archivo OMF51 incompleto: el módulo ${mods[mods.length - 1].name} no tiene registro de fin`); open = true; mods.push(m); continue; } if (t === 0x04) open = false; if (t === 0x26 || t === 0x28 || t === 0x2A) break; if (!m) continue;
     const w = t & 1, id = () => w ? wd() : by(); // los tipos impares llevan identificadores de 16 bits
     switch (t & 0xFE) {
       case 0x0E: while (p < r.length) { const q = id(), info = by(), rel = by(); by(); const base = wd(), size = wd(); m.segs.set(q, { id: q, ty: info & 7, rel, base, size: info & 0x80 && !size ? 65536 : size, name: nm() }); } break;
@@ -2004,7 +2006,7 @@ function parse(b) { // devuelve los módulos del archivo
       case 0x08: while (p < r.length) { const loc = wd(), ty = by(), blk = by(), q = id(), off = wd(); if (blk > 2) { by(); continue; } if (m.last) m.last.fx.push({ loc, ty, blk, id: q, off }); } break;
     }
   }
-  return mods;
+  if (open || !mods.length && b[0] !== 0x2C) throw new Error('archivo OMF51 incompleto: falta el registro de fin de módulo'); return mods;
 }
 const names = m => m.pub.map(p => p.name), needs = m => { const s = new Set(); for (const d of m.data) for (const f of d.fx) if (f.blk === 2 && m.ext.has(f.id)) s.add(m.ext.get(f.id).name); return s; };
 function toAsm(m) {
@@ -2019,9 +2021,10 @@ function toAsm(m) {
     const base = q.rel === 0 && (bySeg.get(q.id) || []).some(d => d.off >= q.base && q.base) ? q.base : 0; // en segmentos absolutos el desplazamiento puede ser la dirección
     const ini = q.name === '?C_INITSEG'; if (ini) { m.ini = `?INI_${m.uid || 0}`; o.push(`PUBLIC ${m.ini}`, m.ini + ':'); } const at = new Map(); for (const p of pubs) { const x = p.off - (q.rel === 0 && p.off >= q.base ? q.base : 0); if (!at.has(x)) at.set(x, []); at.get(x).push(p.name); }
     if (T !== 'CODE') { let x = 0; for (const k of [...at.keys()].sort((a, b) => a - b)) { if (k > x) o.push(`${T === 'BIT' ? 'DBIT' : 'DS'} ${k - x}`); at.get(k).forEach(n => o.push(n + ':')); x = Math.max(x, k); } if (q.size > x) o.push(`${T === 'BIT' ? 'DBIT' : 'DS'} ${q.size - x}`); continue; }
-    const N = q.size, cell = new Array(N).fill(null); for (const d of bySeg.get(q.id) || []) d.b.forEach((v, k) => { const a = d.off - base + k; if (a < N) cell[a] = String(v); });
+    const N = q.size, cell = new Array(N).fill(null); for (const d of bySeg.get(q.id) || []) d.b.forEach((v, k) => { const a = d.off - base + k; if (a < 0 || a >= N) throw new Error(`datos fuera del segmento ${q.name || hx(q.base, 4)} en ${m.name}`); cell[a] = String(v); });
     for (const d of bySeg.get(q.id) || []) for (const f of d.fx) {
       const a = d.off - base + f.loc, e = `(${f.blk === 2 ? (m.ext.get(f.id) || {}).name : sg({ id: f.id })}+${f.off})`; if (f.blk !== 2 && !segOf(f.id)) throw new Error(`referencia sin destino en ${m.name}`);
+      if (f.loc + ([4, 5].includes(f.ty) ? 1 : 0) >= d.b.length) throw new Error(`ajuste fuera de los datos en ${m.name}`); if (f.blk === 2 && !m.ext.has(f.id)) throw new Error(`referencia externa sin nombre en ${m.name}`);
       const x = d.b[f.loc];
       switch (f.ty) { // 0 bajo, 1 byte, 2 relativo, 3 alto, 4 palabra, 5 en bloque de 2 KB, 6 bit
         case 0: cell[a] = `LOW ${e}`; break; case 1: case 6: case 7: cell[a] = `LOW ${e}`; break; case 2: cell[a] = `LOW (${e}-(${sg(q)}+${a + 1}))`; break; case 3: cell[a] = `HIGH ${e}`; break;
@@ -2429,7 +2432,7 @@ function compile(cfiles, opts) {
   const err = (msg, t) => { throw new CErr(msg, t || cur); };
   const warn = (msg, t) => { const x = t || cur; if (x && x.f !== '<lib>') report('warning', msg, x); };
   const globals = new Map(); let uid = 0, labn = 0; const newLab = () => '?L' + ++labn;
-  const strs = new Map(), allVars = [], allFns = [], vectors = []; let useFpArg = 0, vaMax = 0, banks = 1;
+  const strs = new Map(), allVars = [], allFns = [], vectors = [], ats = []; let useFpArg = 0, vaMax = 0, banks = 1;
   const usedNames = new Set(); const uniq = n => { let x = n; while (usedNames.has(x)) x = n + '?' + ++uid; usedNames.add(x); return x; };
   let anyF = false; const pfs = [];
   const tasks = []; let ft, scopes, tags, fn, modn = 0, isLib = false; // estado del módulo
@@ -3430,7 +3433,7 @@ function compile(cfiles, opts) {
     if (s.local && (s.sp === 'data')) return; // en la zona superpuesta
     const seg = { data: 'DATA', bdata: 'BDATA', idata: 'IDATA', xdata: 'XDATA', code: 'CODE', bit: 'BIT' }[s.sp];
     const sg = `?${s.sp.slice(0, 2).toUpperCase()}?${s.lab}`; const L = [];
-    if (s.at !== undefined) L.push(`\t${{ data: 'DSEG', bdata: 'DSEG', idata: 'ISEG', xdata: 'XSEG', code: 'CSEG', bit: 'BSEG' }[s.sp]} AT ${s.at}`); else { L.push(`${sg} SEGMENT ${seg}`); L.push(`\tRSEG ${sg}`); }
+    if (s.at !== undefined) ats.push({ sp: s.sp === 'bdata' ? 'data' : s.sp, a: s.at, file: s.file, line: s.line, name: s.name }), L.push(`\t${{ data: 'DSEG', bdata: 'DSEG', idata: 'ISEG', xdata: 'XSEG', code: 'CSEG', bit: 'BSEG' }[s.sp]} AT ${s.at}`); else { L.push(`${sg} SEGMENT ${seg}`); L.push(`\tRSEG ${sg}`); }
     L.push(`${s.lab}:`); if (!s.fn && (!s.lib || /^rtx_/.test(s.name))) L.push(`\t?PUB ${s.name},${s.lab}`);
     if (s.sp === 'bit') { L.push('\tDBIT 1'); if (s.init && s.init[0].e.v) inits.push(['\tSETB ' + s.lab]); secs.push(L); return; }
     let bytes = null;
@@ -3619,7 +3622,7 @@ function compile(cfiles, opts) {
   const st0 = new Map(chunks.map(c => [c.s, c.pre ? c.pre[0].slice(0, -1) : s2pr(c.s)])); function s2pr(s) { return s.def.rin ? s.lab + '?PR' : s.lab; }
   const dbg = { vars: allVars.concat([...scopeAll()]).filter(v => !v.lib && v.def && (!v.local || (v.q && base.has(v.fn)))).map(v => ({ name: v.name, fn: v.fn ? v.fn.name : null, file: v.file, t: v.t, sp: v.sp, lab: v.lab, addr: v.addr, sbit: v.sbit })), fns: gen0.map(s => ({ name: s.name, lab: st0.get(s) || s.lab, file: s.lib ? null : s.def.file, line: s.def.line })) };
   function* scopeAll() { }
-  return { rtx, frames: gen0.map(s => [s.name, base.get(s), s.def.tmpOff, s.def.tmpMax]), ok: !errors.some(e => e.sev === 'error'), errors, asm: A.join('\n'), dbg, banks, overlay: total };
+  return { rtx, frames: gen0.map(s => [s.name, base.get(s), s.def.tmpOff, s.def.tmpMax]), ok: !errors.some(e => e.sev === 'error'), errors, asm: A.join('\n'), dbg, ats, banks, overlay: total };
 }
 g.C51 = { compile, tname, KW, HEADERS: H };
 })(globalThis);
@@ -3672,7 +3675,7 @@ function build1(prj, spill) { // {files:{}, device, model, define}
     if (C.rtx) mods.push({ file: '<RTX>', text: g.RTX51.asm(C.rtx.n, C.rtx.tasks) });
   }
   for (const n of as) mods.push({ file: n, text: prj.files[n] });
-  const R = g.ASM51.assemble(mods, { files: prj.files, ram: dev.ram, rom: dev.rom, strict: prj.strict, banks: C ? C.banks : 1 });
+  const R = g.ASM51.assemble(mods, { files: prj.files, ram: dev.ram, rom: dev.rom, strict: prj.strict, banks: C ? C.banks : 1, ats: C ? C.ats : [] });
   errors = errors.concat(R.errors.map(e => e.file === '<C>' ? { ...e, file: '', msg: 'enlazador: ' + e.msg + ` [${(C.asm.split('\n')[e.line - 1] || '').trim()}]`, line: 0 } : e));
   const res = { ok: !errors.some(e => e.sev === 'error'), errors, link: R, dev, asm: C && C.asm, hex: null, vars: [], fns: [], skipped };
   if (!res.ok) return res;
@@ -3778,13 +3781,16 @@ class Stc89 {
   async options(want) { const i = await this.connect(), old = i.msr; let m = old; for (const k in want) { const [bit, inv] = OPTS[k]; m = (want[k] ? !inv : inv) ? m | bit : m & ~bit & 255; } this.ui.status(`${i.model}: escribiendo la configuración`); if (m !== old) await this.cmd([0x8D, m, 0xFF, 0xFF, 0xFF], 0x8D); await this.bye(); i.msr = m; i.old = old; return i; }
   async program(bin, check) { // check(info) puede lanzar un error antes de que se borre nada
     const ui = this.ui, info = await this.connect(i => { if (bin.length > i.rom) throw new Error(`El programa ocupa ${bin.length} bytes y el ${i.model} admite ${i.rom}; no se ha borrado nada`); if (check) check(i); });
-    ui.status(`${info.model}: borrando memoria`); await this.wipe(bin.length);
-    for (let a = 0; a < bin.length; a += 128) {
+    ui.status(`${info.model}: borrando memoria`); let fase = 'durante el borrado';
+    try {
+    await this.wipe(bin.length); for (let a = 0; a < bin.length; a += 128) {
       const d = new Array(128).fill(0); for (let i = 0; i < 128 && a + i < bin.length; i++) d[i] = bin[a + i];
       ui.status(`${info.model}: grabando ${Math.min(a + 128, bin.length)} de ${bin.length} bytes`);
-      const r = await this.cmd([0, 0, 0, a >> 8, a & 255, 0, 128, ...d], 0x80); if (r[1] !== sum(d)) throw new Error(`Error de verificación en la dirección ${a.toString(16)}`);
+      fase = `al grabar la dirección ${a.toString(16).toUpperCase().padStart(4, '0')}H`;
+      for (let k = 1; ; k++) { const r = await this.cmd([0, 0, 0, a >> 8, a & 255, 0, 128, ...d], 0x80); if (r[1] === sum(d)) break; if (k === 3) throw new Error('Error de verificación: el bloque no coincide después de tres intentos'); }
       ui.progress(Math.min(1, (a + 128) / bin.length));
     }
+    } catch (e) { throw new Error(`${e.message}. Ha ocurrido ${fase}: el programa del chip está incompleto. El cargador no se borra; apague y encienda la placa y vuelva a grabar`); }
     await this.bye(); return info;
   }
 }
@@ -7024,6 +7030,7 @@ void main(void)
 (function (g) {
 'use strict';
 g.HISTORIAL = [
+  ['1.6', 'Validación y seguridad de la grabación', ['Aviso cuando una variable de C con _at_ ocupa un banco de registros en uso o la memoria de otra variable.', 'Hasta tres intentos por bloque durante la grabación. Si se interrumpe, se indica en qué punto y qué hacer.', 'Rechazo de objetos cortados entre dos registros y de los que contienen datos o ajustes fuera de su segmento.', 'Dos pestañas abiertas ya no pierden un proyecto si guardan en el mismo instante.', 'Aviso en el simulador cuando la pila retrocede por debajo de la dirección 00H.', 'Más de 16 000 comprobaciones automáticas nuevas y registro de incidencias.']],
   ['1.5', 'Placa de ejemplo e histórico', ['Anexo del manual con la descripción de una placa de ejemplo: módulos, conectores, cableados y comprobación.', 'Esquema eléctrico completo de la placa, dividido en 14 figuras.', 'Órdenes renombradas: «Abrir .uvproj» y «Exportar como .uvproj».', 'Histórico de versiones en el menú Ayuda y al final del manual.']],
   ['1.4', 'Ensamblador ampliado', ['Macros con el signo %, con parámetros, condiciones, repeticiones y operaciones con textos.', 'Orden de los operadores corregido en las expresiones del ensamblador y en las condiciones #if.', 'Comprobación de la zona de memoria de cada operando.', 'Condiciones de colocación de los segmentos: BITADDRESSABLE, INBLOCK, INPAGE, PAGE y AT.', 'Nombres para los registros con EQU y control $NOMOD51.', 'Reloj del puerto serie en modo 0 en el simulador.', 'Cableado preparado para una placa con pantalla LCD.', 'Seis ejemplos nuevos: LCD de la placa, ascensor, tres en raya, dos ondas simultáneas, macros y ocho salidas por el puerto serie. En total, 58.']],
   ['1.3', 'Grabación más segura', ['Comparación del modelo de chip, el cristal y los periodos por ciclo con el proyecto antes de borrar el chip.', 'Rechazo de cabeceras inexistentes y de archivos HEX con un final incorrecto.', 'Saltos correctos en el límite superior de la memoria.', 'Aviso cuando una variable coincide con un banco de registros en uso.', 'Opción para detener la compilación si dos reservas ocupan la misma memoria.']],
@@ -7147,14 +7154,15 @@ let P = store.projects[store.cur], res = null, dirty = true, extra = {}; // extr
 let saveT; const mine = new Set(), gone = new Set(), save = n => { mine.add(n || store.cur); clearTimeout(saveT); saveT = setTimeout(saveNow, 300); };
 const disk = () => { try { const d = JSON.parse(localStorage.getItem(KEY)); return d && d.projects ? d : null; } catch (e) { return null; } };
 const thin = ps => { let o = null; for (const n in ps) for (const v of [ps[n].vers || []]) if (v.length > 1 && (!o || v[0].t < o[0].t)) o = v; return o ? (o.shift(), true) : false; }; // sin sitio: se sacrifica la versión guardada más antigua
+const fresh = new Map(); // proyectos recién guardados: si otra pestaña escribe a la vez con una copia anterior, se vuelven a guardar
 let unsaved = false, thinned = false; addEventListener('beforeunload', e => { if (unsaved) e.preventDefault(); });
 function saveNow() {
   clearTimeout(saveT); if (!mine.size && !gone.size) return; const d = disk() || { projects: {} }; for (const n of gone) delete d.projects[n]; for (const n of mine) if (store.projects[n]) d.projects[n] = store.projects[n];
   const o = { ...store, projects: d.projects };
-  try { for (;;) try { localStorage.setItem(KEY, JSON.stringify(o)); break; } catch (e) { if (!thin(o.projects)) throw e; if (!thinned) { thinned = true; log('El almacén del navegador está lleno: se están eliminando las versiones guardadas más antiguas para poder guardar', 'w'); } } mine.clear(); gone.clear(); if (unsaved) { unsaved = false; msg('Cambios guardados'); } } catch (e) { if (!unsaved) log('Los últimos cambios NO están guardados: el navegador no admite más datos o tiene bloqueado el almacenamiento. Exporte el proyecto antes de cerrar la página', 'e'); unsaved = true; msg('Cambios sin guardar: exporte el proyecto para no perderlos', 1); }
+  try { for (;;) try { localStorage.setItem(KEY, JSON.stringify(o)); break; } catch (e) { if (!thin(o.projects)) throw e; if (!thinned) { thinned = true; log('El almacén del navegador está lleno: se están eliminando las versiones guardadas más antiguas para poder guardar', 'w'); } } for (const n of mine) if (store.projects[n]) fresh.set(n, [Date.now(), JSON.stringify(store.projects[n])]); mine.clear(); gone.clear(); if (unsaved) { unsaved = false; msg('Cambios guardados'); } } catch (e) { if (!unsaved) log('Los últimos cambios NO están guardados: el navegador no admite más datos o tiene bloqueado el almacenamiento. Exporte el proyecto antes de cerrar la página', 'e'); unsaved = true; msg('Cambios sin guardar: exporte el proyecto para no perderlos', 1); }
 }
 addEventListener('storage', e => { // otra pestaña ha guardado
-  if (e.key !== KEY) return; const d = disk(); if (!d) return; if (d.board) store.board = d.board; const cur = store.projects[store.cur], same = JSON.stringify(d.projects[store.cur]) === JSON.stringify(cur);
+  if (e.key !== KEY) return; const d = disk(); if (!d) return; for (const [n, [t, j]] of fresh) if (Date.now() - t > 2000 || !store.projects[n]) fresh.delete(n); else if (!d.projects[n]) { d.projects[n] = JSON.parse(j); save(n); } if (d.board) store.board = d.board; const cur = store.projects[store.cur], same = JSON.stringify(d.projects[store.cur]) === JSON.stringify(cur);
   for (const n in store.projects) if (!d.projects[n] && !mine.has(n) && n !== store.cur) delete store.projects[n]; for (const n in d.projects) if (!mine.has(n) && !gone.has(n) && (n !== store.cur || !dbg)) { const p = fixPrj(d.projects[n]); if (p) store.projects[n] = p; }
   if (store.projects[store.cur] !== cur && !same) { const [t, a] = [ta.scrollTop, ta.selectionStart]; P = store.projects[store.cur]; res = null; dirty = true; extra = {}; refresh(); buildBoard(); ta.setSelectionRange(a, a); ta.scrollTop = t; msg('Este proyecto se ha cambiado en otra pestaña: se muestra la última versión'); } else { P = store.projects[store.cur]; prjList(); }
 });
@@ -8124,7 +8132,7 @@ X.more.Placa = () => Object.keys(DISP51.BOARDS).map(n => [n, '', () => preset(n)
 X.more.Grabar = () => [['Preparar un programa para grabar sin apagar…', '', hotTool]];
 const mh = X.more.Herramientas; X.more.Herramientas = () => [['Imágenes y texto a bytes…', '', image], ['Generador de melodías…', '', melody], 0, ...mh()];
 // ================= manual y versión =================
-const VERSION = '1.5', PDF = 'Manual-8051.pdf', WEB = 'https://manursan2027.github.io/8051/';
+const VERSION = '1.6', PDF = 'Manual-8051.pdf', WEB = 'https://manursan2027.github.io/8051/';
 const manual = () => { const here = location.protocol === 'file:' ? [`<p><a href="${PDF}" target="_blank">Abrir la copia de este ordenador</a>. Debe estar en la misma carpeta que la aplicación.</p>`, WEB + PDF] : ['', PDF]; return I.ask('Manual de la aplicación', `<p>Guía completa en PDF: uso de la aplicación, introducción al 8051 y sus variantes, programación en C y ensamblador y explicación de todos los ejemplos.</p><p><a id="mdl" class="lnk" href="${here[1]}" download="${PDF}" target="_blank" rel="noopener">Descargar el manual en PDF</a></p>${here[0]}`, 'Cerrar', null, ''); };
 const about = () => I.ask('Acerca de', `<p><b>IDE 8051</b>, versión ${VERSION}</p><p>Editor, compilador de C, ensamblador, simulador y grabador por USB para microcontroladores 8051.</p><p>Incluye ${EJEMPLOS.length} ejemplos y admite ${Object.keys(BUILD51.DEVICES).length} modelos o familias de chips. Los proyectos se guardan solo en este navegador.</p>`, 'Cerrar', null, '');
 const hist = () => I.ask('Histórico de versiones', `<div tabindex="0" style="max-width:620px;max-height:60vh;overflow:auto">${HISTORIAL.map(([v, t, l]) => `<p><b>Versión ${v}.</b> ${I.esc(t)}</p><ul style="margin:2px 0 10px;padding-left:20px">${l.map(x => `<li>${I.esc(x)}</li>`).join('')}</ul>`).join('')}</div>`, 'Cerrar', null, '');
