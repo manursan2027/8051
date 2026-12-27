@@ -61,6 +61,7 @@ progress{width:100%}.nodbg .dbg{display:none!important}
 #menu{display:flex;background:var(--bar);padding:0 4px;border-bottom:1px solid var(--line);position:relative;flex:none}#menu>button{border:0;background:none;border-radius:0;padding:4px 10px}#menu>button.on,#menu>button:hover{background:var(--sel)}
 #mpop{position:fixed;z-index:20;background:var(--pane);border:1px solid var(--line);border-radius:0 0 5px 5px;box-shadow:0 6px 18px #0004;padding:4px 0;min-width:260px;max-height:85vh;overflow:auto}#mpop button{display:flex;width:100%;justify-content:space-between;gap:24px;border:0;background:none;border-radius:0;padding:4px 14px;text-align:left}#mpop button:hover:not(:disabled),#mpop button:focus{background:var(--sel);outline:0}#mpop kbd{font:inherit;color:var(--dim)}#mpop hr{border:0;border-top:1px solid var(--line);margin:4px 0}
 .rz{flex:none;z-index:3}.rz.v{width:5px;margin:0 -2px;cursor:col-resize}.rz.h{height:5px;margin:-2px 0;cursor:row-resize}.rz:hover,.rz.on{background:var(--acc)}
+#menu::after{content:"IDE 8051  ·  versión 1.0";margin-left:auto;align-self:center;padding-right:8px;color:var(--dim);font-size:11px}
 #gut div.bp.co::before{background:var(--wn)}#gut div.bp.of::before{background:none;border:2px solid var(--er)}#gut div.bm::after{content:"⚑";position:absolute;left:18px;color:var(--acc);font-size:12px}#gut div.pc::after{content:"▶"!important;color:var(--wn)!important}#gut div.cov{box-shadow:inset -4px 0 var(--ok)}#gut div.nco{box-shadow:inset -4px 0 var(--er)}
 #ac{position:absolute;z-index:5;background:var(--pane);border:1px solid var(--line);border-radius:4px;box-shadow:0 4px 12px #0004;font:12px/1.6 var(--mono);max-height:190px;overflow:auto;min-width:170px}#ac div{padding:0 8px;cursor:pointer;white-space:pre}#ac div.on{background:var(--sel)}#ac i{font-style:normal;color:var(--dim);margin-left:12px}
 .brk{position:absolute;pointer-events:none;border:1px solid var(--acc);border-radius:2px}#tip{position:fixed;z-index:9;background:var(--bar);border:1px solid var(--line);border-radius:4px;padding:2px 7px;font:12px/1.5 var(--mono);pointer-events:none;white-space:pre}
@@ -748,7 +749,7 @@ class Cpu {
     this.ext = new Uint8Array(4).fill(0xFF); this.board = null; this.onTx = null; this.reset();
   }
   // reset por watchdog o por software: el tiempo sigue, la RAM y lo conectado a la placa se conservan
-  soft(why) { const c = this.cycles, b = this.board, r = this.iram.slice(), p = this.profile, q = this.rxq; this.board = null; this.reset(); this.board = b; this.cycles = c; this.iram.set(r); this.profile = p; this.rxq = q; this.portChange(); if (this.onReset) this.onReset(why); }
+  soft(why) { const c = this.cycles, pof = this.sfr[0x87] & 0x10, sw = this.sfr[0xE7] & 0x40, b = this.board, r = this.iram.slice(), p = this.profile, q = this.rxq; this.board = null; this.reset(); this.board = b; this.cycles = c; this.iram.set(r); if (this.o.stc) { this.sfr[0x87] = pof; this.sfr[0xE7] = sw; } this.profile = p; this.rxq = q; this.portChange(); if (this.onReset) this.onReset(why); }
   isp(v) { // EEPROM interna: secuencia 46H, B9H en ISP_TRIG
     const s = this.sfr; if (v === 0x46) { this.trig = true; return; } const go = this.trig && v === 0xB9 && s[0xE7] & 0x80; this.trig = false; if (!go) return;
     const a = s[0xE3] << 8 | s[0xE4], c = s[0xE5] & 7, us = this.o.fosc / 12e6, w = n => { n = Math.ceil(n * us); this.cycles += n; this.tick(n); };
@@ -757,7 +758,7 @@ class Cpu {
   }
   reset() {
     this.trig = false; this.wdt = 0; this.dp1 = 0; this.pins1 = 0xFF; this.iram.fill(0); this.sfr.fill(0); this.pc = 0; this.cycles = 0; this.sfr[0x81] = 7;
-    for (const p of [0x80, 0x90, 0xA0, 0xB0]) this.sfr[p] = 0xFF; if (this.o.stc) this.sfr[0xE8] = this.sfr[0xE2] = 0xFF;
+    for (const p of [0x80, 0x90, 0xA0, 0xB0]) this.sfr[p] = 0xFF; if (this.o.stc) { this.sfr[0xE8] = this.sfr[0xE2] = 0xFF; this.sfr[0x87] = 0x10; /* POF: acaba de recibir alimentación */ }
     this.inl = []; this.block = false; this.txLeft = 0; this.txByte = 0; this.rxq = []; this.rxWait = 0; this.rxBuf = 0; this.pins3 = 0xFF; this.wakeAt = Infinity; this.warn = null; this.shadow = []; this.txLv = 1; this.tr = new Uint16Array(4096); this.tn = 0;
     this.profile = new Float64Array(65536); this.depth = 0; this.txStall = false; this.maxSp = 7; this.illegal = false;
     if (this.board) this.board.reset(); this.portChange();
@@ -791,7 +792,7 @@ class Cpu {
     if (this.o.stc) {
       if (a === 0xE1) { if (v & 0x10) this.wdt = 0; v &= 0x2F; this.sfr[a] = v; return; }
       if (a === 0xE6) { this.sfr[a] = v; this.isp(v); return; }
-      if (a === 0xE7 && v & 0x20) { this.pend = 'software'; v &= ~0x20; }
+      if (a === 0xE7 && v & 0x20) { this.pend = v & 0x40 ? 'salto al cargador; sin orden de grabación, vuelve al programa' : 'software'; v &= ~0x20; }
       if (a === 0xA2 && (this.sfr[a] ^ v) & 1) { const d = this.sfr[0x83] << 8 | this.sfr[0x82]; this.sfr[0x83] = this.dp1 >> 8; this.sfr[0x82] = this.dp1; this.dp1 = d; }
     }
     this.sfr[a] = v;
@@ -1023,19 +1024,20 @@ const LCD_SZ = { '16x2': [16, 2], '20x4': [20, 4], '16x1': [16, 1], '16x4': [16,
 const pin = s => { const m = /^P([0-3])\.([0-7])$/i.exec(s || ''); return m ? [+m[1], +m[2]] : null; };
 class Board {
   constructor(cpu, cfg) { this.cpu = cpu; cpu.board = this; this.lcd = new Lcd(); this.i2c = new I2c(); this.held = new Uint8Array(4); this.keys = new Set(); this.sw = 0; this.log = []; this.logOn = true; this.setCfg(cfg); this.reset(); }
-  setCfg(c) { this.cfg = c; this.lp = { rs: pin(c.lcd.rs), rw: pin(c.lcd.rw), en: pin(c.lcd.en) }; this.ip = c.i2c && c.i2c.on && pin(c.i2c.scl) && pin(c.i2c.sda) ? { c: pin(c.i2c.scl), d: pin(c.i2c.sda) } : null; this.op = c.out && c.out.on ? [pin(c.out.buz), pin(c.out.rel)] : []; if (c.i2c) this.i2c.ch = c.i2c.ch;
+  setCfg(c) { this.cfg = c; this.lt = [pin(c.seg.la), pin(c.seg.lb)]; this.lat = this.lat || [0xFF, 0xFF]; this.bn = this.bn || {}; this.lp = { rs: pin(c.lcd.rs), rw: pin(c.lcd.rw), en: pin(c.lcd.en) }; this.ip = c.i2c && c.i2c.on && pin(c.i2c.scl) && pin(c.i2c.sda) ? { c: pin(c.i2c.scl), d: pin(c.i2c.sda) } : null; this.op = c.out && c.out.on ? [pin(c.out.buz), pin(c.out.rel)] : []; if (c.i2c) this.i2c.ch = c.i2c.ch;
     const old = this.dev || {}; this.dev = {}; for (const k in g.DISP51.KIND) { const q = c[k]; if (!q || !q.on) continue; const r = { ...q }; let ok = true; for (const n of g.DISP51.PINS[k] || []) { r[n] = pin(q[n]); if (!r[n] && !(g.DISP51.OPT[k] || []).includes(n)) ok = false; } if (!ok) continue; let d = old[k]; if (!d) { d = new g.DISP51.KIND[k](); d.reset(); } d.c = r; d.src = q; this.dev[k] = d; } this.devs = Object.values(this.dev); this.mt = c.mat && c.mat.on ? c.mat : null;
     if (this.acc) this.update(); }
   lev(p) { return p ? this.cpu.sfr[0x80 + p[0] * 16] >> p[1] & 1 : 1; }
   pull(p) { this.cpu.ext[p[0]] &= ~(1 << p[1]); }
   wake(c) { if (c < this.cpu.wakeAt) this.cpu.wakeAt = c; }
   bus(p) { return p < 4 ? this.cpu.pins(p) : this.dev.hc ? this.dev.hc.out >> (p - 4) * 8 & 255 : 0; } // 4 y 5: salidas de los 74HC595
-  reset() { this.lcd.reset(); this.i2c.reset(); for (const d of this.devs || []) d.reset(); this.mx = new Uint8Array(8); this.macc = new Float64Array(64); this.edges = this.hz = this.hzT = 0; this.lastB = -1; this.act = [0, 0]; this.lv = [0, 0]; this.acc = { led: new Float64Array(8), seg: new Float64Array(64) }; this.t = 0; this.t0 = 0; this.log = []; this.prev = null; this.inUpd = false; }
+  reset() { this.lat = [0xFF, 0xFF]; this.bn = {}; this.lcd.reset(); this.i2c.reset(); for (const d of this.devs || []) d.reset(); this.mx = new Uint8Array(8); this.macc = new Float64Array(64); this.edges = this.hz = this.hzT = 0; this.lastB = -1; this.act = [0, 0]; this.lv = [0, 0]; this.acc = { led: new Float64Array(8), seg: new Float64Array(64) }; this.t = 0; this.t0 = 0; this.log = []; this.prev = null; this.inUpd = false; }
   ledLit(i) { const l = this.cfg.leds, v = this.bus(l.port) >> i & 1; return l.low ? !v : !!v; }
   segState(d) { // segmentos encendidos del dígito d
-    const s = this.cfg.seg, dg = this.bus(s.digPort) >> (s.digShift + (s.digRev ? s.digits - 1 - d : d)) & 1;
-    if (s.digits > 1 && (s.digLow ? dg : !dg)) return 0;
-    let v = this.bus(s.port); if (s.rev) { let r = 0; for (let i = 0; i < 8; i++) if (v >> i & 1) r |= 128 >> i; v = r; } return s.anode ? ~v & 255 : v;
+    const s = this.cfg.seg, k = s.digRev ? s.digits - 1 - d : d, L = s.dec === 2 ? this.lat : null; // dec: 1 = 74HC138 en los dígitos, 2 = dos registros 74HC573
+    if (s.dec === 1) { if ((this.bus(s.digPort) >> s.digShift & 7) !== k) return 0; }
+    else { const dg = (L ? L[1] : this.bus(s.digPort)) >> (s.digShift + k) & 1; if (s.digits > 1 && (s.digLow ? dg : !dg)) return 0; }
+    let v = L ? L[0] : this.bus(s.port); if (s.rev) { let r = 0; for (let i = 0; i < 8; i++) if (v >> i & 1) r |= 128 >> i; v = r; } return s.anode ? ~v & 255 : v;
   }
   integrate() {
     const c = this.cpu.cycles, dt = c - this.t; this.t = c; if (dt <= 0 || !this.led) return;
@@ -1047,10 +1049,10 @@ class Board {
   update() {
     const cpu = this.cpu, cf = this.cfg, s = cpu.sfr;
     if (this.acc) this.integrate();
-    for (let p = 0; p < 4; p++) cpu.ext[p] = ~this.held[p]; if (!cpu.txLv) cpu.ext[3] &= ~2; if (this.sw && cf.sw && cf.sw.on) cpu.ext[cf.sw.port] &= ~this.sw;
+    for (let p = 0; p < 4; p++) cpu.ext[p] = ~this.held[p]; for (const k in this.bn) { const q = this.bn[k], n = q.t.filter(t => t <= cpu.cycles).length; if (n >= q.t.length) { delete this.bn[k]; continue; } const on = q.on === !(n & 1); if (on) cpu.ext[k[0]] &= ~(1 << k[1]); else cpu.ext[k[0]] |= 1 << k[1]; this.wake(q.t[n]); } if (!cpu.txLv) cpu.ext[3] &= ~2; if (this.sw && cf.sw && cf.sw.on) cpu.ext[cf.sw.port] &= ~this.sw;
     if (cf.keypad.on && this.keys.size) {
-      const p = cf.keypad.port, l = s[0x80 + p * 16];
-      for (const k of this.keys) { const r = k >> 2, c = (k & 3) + 4; if (!(l >> r & 1)) cpu.ext[p] &= ~(1 << c); if (!(l >> c & 1)) cpu.ext[p] &= ~(1 << r); }
+      const p = cf.keypad.port, l = s[0x80 + p * 16], v = cf.keypad.inv;
+      for (const k of this.keys) { const r = v ? 7 - (k >> 2) : k >> 2, c = v ? 3 - (k & 3) : (k & 3) + 4; if (!(l >> r & 1)) cpu.ext[p] &= ~(1 << c); if (!(l >> c & 1)) cpu.ext[p] &= ~(1 << r); }
     }
     if (cf.lcd.on && this.lp.rs && this.lp.en) {
       const q = this.lp, b = x => x ? s[0x80 + x[0] * 16] >> x[1] & 1 : 0, en = b(q.en), rw = b(q.rw), rs = b(q.rs), L = this.lcd, dp = cf.lcd.port;
@@ -1064,6 +1066,7 @@ class Board {
     for (const d of this.devs) { if (d.c !== undefined) { for (const k of g.DISP51.LIVE) d.c[k] = d.src[k]; } d.step(this, d.c, cpu); }
     if (this.mt) { const r = this.bus(this.mt.row) ^ (this.mt.rowLow ? 255 : 0), c = this.bus(this.mt.col) ^ (this.mt.colLow ? 255 : 0); for (let i = 0; i < 8; i++) this.mx[i] = r >> i & 1 ? c : 0; }
     this.led = 0; for (let i = 0; i < 8; i++) if (this.ledLit(i)) this.led |= 1 << i; this.led |= 256;
+    if (cf.seg.dec === 2) { if (this.lev(this.lt[0])) this.lat[0] = this.bus(cf.seg.port); if (this.lev(this.lt[1])) this.lat[1] = this.bus(cf.seg.digPort); }
     this.sg = []; for (let d = 0; d < cf.seg.digits; d++) this.sg.push(this.segState(d));
     const now = cpu.pins(0) | cpu.pins(1) << 8 | cpu.pins(2) << 16 | cpu.pins(3) << 24;
     if (now !== this.prev) { this.prev = now; if (this.log.length > 200000) this.log.splice(0, 50000); this.log.push(cpu.cycles, now); }
@@ -1077,10 +1080,10 @@ class Board {
     for (let d = 0; d < this.cfg.seg.digits; d++) for (let i = 0; i < 8; i++) seg.push(T > 0 ? this.acc.seg[d * 8 + i] / T : this.sg[d] >> i & 1);
     const mat = this.mt ? Array.from(this.macc, (x, i) => T > 0 ? x / T : this.mx[i >> 3] >> (i & 7) & 1) : null; this.macc.fill(0); this.acc.led.fill(0); this.acc.seg.fill(0); return { led, seg, out, mat };
   }
-  hold(p, b, on) { if (on) this.held[p] |= 1 << b; else this.held[p] &= ~(1 << b); this.cpu.portChange(); }
+  hold(p, b, on) { if (this.cfg.buttons.reb) { const u = this.cpu.o.fosc / 12000, t = []; let x = this.cpu.cycles; for (let i = 0; i < 6; i++) t.push(x += u * (.15 + Math.random())); this.bn['' + p + b] = { on, t }; } if (on) this.held[p] |= 1 << b; else this.held[p] &= ~(1 << b); this.cpu.portChange(); }
   key(k, on) { if (on) this.keys.add(k); else this.keys.delete(k); this.cpu.portChange(); }
 }
-const BOARD_DEF = () => ({ leds: { on: true, port: 1, low: true }, seg: { on: false, port: 0, digPort: 2, digShift: 0, digits: 4, anode: true, digLow: true, digRev: false, rev: false }, lcd: { on: false, port: 0, rs: 'P2.0', rw: 'P2.1', en: 'P2.2', lowNib: false, size: '16x2' }, keypad: { on: false, port: 1 }, buttons: { on: true, port: 3 }, i2c: { on: false, scl: 'P2.1', sda: 'P2.0', ch: [128, 64, 192, 32] }, out: { on: false, buz: '', buzLow: true, rel: '', relLow: true }, ...g.DISP51.DEF() });
+const BOARD_DEF = () => ({ leds: { on: true, port: 1, low: true }, seg: { on: false, port: 0, digPort: 2, digShift: 0, digits: 4, anode: true, digLow: true, digRev: false, rev: false, dec: 0, la: 'P2.6', lb: 'P2.7' }, lcd: { on: false, port: 0, rs: 'P2.0', rw: 'P2.1', en: 'P2.2', lowNib: false, size: '16x2' }, keypad: { on: false, port: 1, inv: false }, buttons: { on: true, port: 3, reb: false }, i2c: { on: false, scl: 'P2.1', sda: 'P2.0', ch: [128, 64, 192, 32] }, out: { on: false, buz: '', buzLow: true, rel: '', relLow: true }, ...g.DISP51.DEF() });
 // cableado de la placa del usuario: LED en P2, segmentos en P1 (a en P1.7), dígitos en P3.4 (unidades) a P3.7, UP en P3.2 y DOWN en P3.3
 const MI_PLACA = { leds: { on: true, port: 2, low: true }, seg: { on: true, port: 1, digPort: 3, digShift: 4, digits: 4, anode: true, digLow: true, digRev: true, rev: true }, buttons: { on: true, port: 3, names: { 3: 'DOWN', 2: 'UP' } } };
 Lcd.prototype.nested = true; g.SIM51 = { I2c, Lcd, LCD_SZ, MI_PLACA, Cpu, Board, BOARD_DEF, CYC };
@@ -1225,6 +1228,42 @@ const old = D.DEF; D.DEF = () => ({ ...old(),
   lamp: { on: false, low: true, r1: 'P1.0', a1: 'P1.1', g1: 'P1.2', r2: 'P1.3', a2: 'P1.4', g2: 'P1.5' }, gen: { on: false, pin: 'P3.4', hz: 1000, duty: 50 }
 });
 D.REMOTE = [['CH−', 0x45], ['CH', 0x46], ['CH+', 0x47], ['|◂◂', 0x44], ['▸▸|', 0x40], ['▸||', 0x43], ['−', 0x07], ['+', 0x15], ['EQ', 0x09], ['0', 0x16], ['100+', 0x19], ['200+', 0x0D], ['1', 0x0C], ['2', 0x18], ['3', 0x5E], ['4', 0x08], ['5', 0x1C], ['6', 0x5A], ['7', 0x42], ['8', 0x52], ['9', 0x4A]];
+})(globalThis);
+</script>
+<script>
+/* Motor de continua con sensor de vueltas y convertidor digital-analógico en paralelo con osciloscopio */
+(function (g) {
+'use strict';
+const D = g.DISP51;
+class DcMotor { // velocidad con inercia de 0,2 s; el sensor da un pulso bajo por ranura del disco
+  reset() { this.w = 0; this.ang = 0; this.t = 0; this.v = 0; this.n = 0; }
+  step(b, c, cpu) {
+    const now = cpu.cycles, s = 12 / cpu.o.fosc, dt = (now - this.t) * s, max = c.rpm / 60, tau = .2; this.t = now;
+    if (dt > 0) { const z = this.v * max, e = Math.exp(-dt / tau); this.ang += z * dt + (this.w - z) * tau * (1 - e); this.w = z + (this.w - z) * e; }
+    let on = b.lev(c.pin); if (c.low) on = 1 - on; this.v = on ? c.dir && !b.lev(c.dir) ? -1 : 1 : 0;
+    const x = this.ang * c.ppr, f = x - Math.floor(x); this.n = Math.floor(x); if (c.sen && f < .5) b.pull(c.sen);
+    const vel = Math.max(Math.abs(this.w), Math.abs(this.v) * max * .02) * c.ppr; if (vel > 1e-3) { const q = this.w < 0 || !this.w && this.v < 0 ? f % .5 || .5 : .5 - f % .5; b.wake(now + Math.max(4, Math.min(.005, q / vel * .5 + 1e-6) / s)); }
+  }
+}
+class Dac8 { // guarda la forma de onda que sale por el puerto
+  reset() { this.log = []; this.v = -1; }
+  step(b, c, cpu) { const v = b.bus(c.port); if (v === this.v) return; this.v = v; this.log.push(cpu.cycles, v); if (this.log.length > 60000) this.log.splice(0, 20000); }
+  // muestras de los últimos ms milisegundos, con disparo en la subida por el punto medio
+  view(cpu, ms, n) {
+    const L = this.log, k = cpu.o.fosc / 12000, W = ms * k, end = cpu.cycles, mx = L.length ? Math.max(...L.slice(-4000).filter((_, i) => i & 1)) : 0, mn = L.length ? Math.min(...L.slice(-4000).filter((_, i) => i & 1)) : 0, mid = (mx + mn) / 2, up = [];
+    for (let i = 3; i < L.length; i += 2) if (L[i - 2] < mid && L[i] >= mid) up.push(L[i - 1]);
+    let a = end - W; for (let i = up.length - 1; i >= 0; i--) if (up[i] <= end - W) { a = up[i]; break; }
+    const o = []; let j = 0; for (let i = 0; i < n; i++) { const t = a + W * i / n; while (j + 2 < L.length && L[j + 2] <= t) j += 2; o.push(L.length && L[j] <= t ? L[j + 1] : null); }
+    const u = up.slice(-20), hz = u.length > 1 ? cpu.o.fosc / 12 * (u.length - 1) / (u[u.length - 1] - u[0]) : 0; return { o, mn, mx, hz };
+  }
+}
+Object.assign(D.KIND, { dcm: DcMotor, dac: Dac8 }); Object.assign(D.PINS, { dcm: ['pin', 'dir', 'sen'] }); Object.assign(D.OPT, { dcm: ['dir', 'sen'] });
+const old = D.DEF; D.DEF = () => ({ ...old(), dcm: { on: false, pin: 'P1.0', low: false, dir: '', sen: 'P3.5', rpm: 3000, ppr: 1 }, dac: { on: false, port: 1, ms: 20 } });
+// cableados habituales de placas de entrenamiento; los componentes que comparten pines quedan preparados pero sin conectar
+D.BOARDS = {
+  'Placa china con 74HC138 (A2, HC6800)': { leds: { on: true, port: 2, low: true }, buttons: { on: true, port: 3, names: { 1: 'K1', 0: 'K2', 2: 'K3', 3: 'K4' } }, seg: { on: true, port: 0, digPort: 2, digShift: 2, digits: 8, anode: false, digLow: true, digRev: true, rev: false, dec: 1 }, lcd: { on: false, port: 0, rs: 'P2.6', rw: 'P2.5', en: 'P2.7' }, keypad: { on: true, port: 1, inv: true }, out: { on: false, buz: 'P2.5', buzLow: true }, i2c: { on: false, scl: 'P2.1', sda: 'P2.0' }, temp: { on: false, pin: 'P3.7' }, rtc: { on: false, ce: 'P3.5', clk: 'P3.6', io: 'P3.4' }, hc: { on: false, dat: 'P3.4', clk: 'P3.6', lat: 'P3.5' }, mat: { on: false, row: 4, col: 0, rowLow: false, colLow: true }, xpt: { on: false, cs: 'P3.5', clk: 'P3.6', di: 'P3.4', do: 'P3.7' }, ir: { on: false, pin: 'P3.2' } },
+  'Placa china con 74HC573 (TX-1C)': { leds: { on: true, port: 1, low: true }, buttons: { on: true, port: 3, names: { 4: 'S2', 5: 'S3', 6: 'S4', 7: 'S5' } }, seg: { on: true, port: 0, digPort: 0, digShift: 0, digits: 6, anode: false, digLow: true, digRev: false, rev: false, dec: 2, la: 'P2.6', lb: 'P2.7' }, out: { on: true, buz: 'P2.3', buzLow: true }, temp: { on: false, pin: 'P2.2' } }
+};
 })(globalThis);
 </script>
 <script>
@@ -1534,6 +1573,321 @@ g.LIB51 = { H, RT, RTDEP, LIBC };
 })(globalThis);
 </script>
 <script>
+/* Núcleo multitarea compatible con las funciones de RTX51 Tiny. Cada tarea cede el paso al esperar. */
+(function (g) {
+'use strict';
+const H = `#ifndef __RTX51TNY_H__
+#define __RTX51TNY_H__
+#define K_SIG 0x01
+#define K_TMO 0x02
+#define K_IVL 0x80
+#define SIG_EVENT 0x04
+#define TMO_EVENT 0x08
+#define RDY_EVENT 0x80
+#define NOT_OK 0xFF
+#ifndef INT_CLOCK
+#define INT_CLOCK 10000
+#endif
+extern unsigned char os_create_task(unsigned char t);extern unsigned char os_delete_task(unsigned char t);
+extern unsigned char os_wait(unsigned char s, unsigned char n, unsigned int d);
+#define os_wait1(s) os_wait((s), 0, 0)
+#define os_wait2(s, n) os_wait((s), (n), 0)
+
+extern unsigned char os_send_signal(unsigned char t);extern unsigned char isr_send_signal(unsigned char t);extern unsigned char os_clear_signal(unsigned char t);
+extern unsigned char os_running_task_id(void);extern unsigned char os_switch_task(void);extern void os_reset_interval(unsigned char n);extern void os_set_ready(unsigned char t);extern void isr_set_ready(unsigned char t);
+#endif
+`;
+const NEST = n => n > 8 ? 12 : 14, LEVELS = n => n > 8 ? 1 : 2; // bytes de pila que se guardan por tarea (uno es la longitud) y llamadas propias que caben al esperar
+// estado: 01 activa, 02 señal pendiente, 04 espera señal, 08 espera tiempo, 10 lista
+const LAT = 19;
+const src = (n, clock) => `
+extern void rtx_go(unsigned char t);extern void rtx_sw(unsigned char t);
+extern unsigned char idata rtx_pila[];
+extern unsigned int code rtx_tabla[];
+unsigned char idata rtx_est[${n}];
+unsigned char idata rtx_cnt[${n}];
+unsigned char rtx_yo;
+void rtx_reloj(void) interrupt 1
+{
+    unsigned char i;
+    TR0 = 0; TL0 = ${65536 - clock + LAT & 255}; TH0 = ${65536 - clock + LAT >> 8}; TR0 = 1;
+    for (i = 0; i < ${n}; i++) if (--rtx_cnt[i] == 0) if (rtx_est[i] & 8) rtx_est[i] |= 0x10;
+}
+void rtx_cambia(void)
+{
+    unsigned char k; k = rtx_yo; EA = 1;
+    while (1) { do { if (++k == ${n}) k = 0; if (rtx_est[k] & 0x10) goto ya; } while (k != rtx_yo); PCON |= 1; }
+ya: if (k != rtx_yo) { EA = 0; rtx_sw(k); EA = 1; }
+}
+unsigned char os_create_task(unsigned char t)
+{
+    unsigned char idata *p;
+    if (t >= ${n}) return NOT_OK; if (rtx_est[t] || !rtx_tabla[t]) return NOT_OK;
+    p = &rtx_pila[t * ${NEST(n)}]; p[0] = 4; p[1] = rtx_tabla[${n}]; p[2] = rtx_tabla[${n}] >> 8; p[3] = rtx_tabla[t]; p[4] = rtx_tabla[t] >> 8;
+    rtx_cnt[t] = 0; rtx_est[t] = 0x11; return 0;
+}
+unsigned char os_delete_task(unsigned char t)
+{
+    if (t >= ${n}) return NOT_OK; if (!rtx_est[t]) return NOT_OK;
+    rtx_est[t] = 0; if (t == rtx_yo) rtx_cambia(); return 0;
+}
+void rtx_fin(void) { os_delete_task(rtx_yo); }
+unsigned char os_wait(unsigned char s, unsigned char n, unsigned int d)
+{
+    unsigned char f, k; f = 0;
+    EA = 0;
+    if (s & K_SIG) { if (rtx_est[rtx_yo] & 2) { rtx_est[rtx_yo] &= ~2; EA = 1; return SIG_EVENT; } f = 4; }
+    if (s & (K_TMO | K_IVL)) {
+        if (s & K_IVL) { k = 0 - rtx_cnt[rtx_yo]; if (k >= n) n = 0; else n -= k; }
+        rtx_cnt[rtx_yo] = n; f |= 8; if (!n) f |= 0x10;
+    }
+    rtx_est[rtx_yo] = f | 1; rtx_cambia();
+    EA = 0;
+    if (rtx_est[rtx_yo] & 2) { rtx_est[rtx_yo] = 0x11; EA = 1; return SIG_EVENT; }
+    if (rtx_est[rtx_yo] & 8) { rtx_est[rtx_yo] = 0x11; EA = 1; return TMO_EVENT; }
+    rtx_est[rtx_yo] = 0x11; EA = 1; return RDY_EVENT;
+}
+unsigned char os_send_signal(unsigned char t)
+{
+    bit e; if (t >= ${n}) return NOT_OK; if (!rtx_est[t]) return NOT_OK; e = EA; EA = 0;
+    rtx_est[t] |= 2; if (rtx_est[t] & 4) rtx_est[t] |= 0x10; EA = e; return 0;
+}
+unsigned char isr_send_signal(unsigned char t)
+{
+    if (t >= ${n}) return NOT_OK; if (!rtx_est[t]) return NOT_OK;
+    rtx_est[t] |= 2; if (rtx_est[t] & 4) rtx_est[t] |= 0x10; return 0;
+}
+unsigned char os_clear_signal(unsigned char t) { if (t >= ${n}) return NOT_OK; EA = 0; rtx_est[t] &= ~2; EA = 1; return 0; }
+unsigned char os_running_task_id(void) { return rtx_yo; }
+unsigned char os_switch_task(void) { rtx_cambia(); return 0; }
+void os_reset_interval(unsigned char n) { rtx_cnt[rtx_yo] = 0 - n; }
+void os_set_ready(unsigned char t) { EA = 0; rtx_est[t] |= 0x10; EA = 1; }
+void isr_set_ready(unsigned char t) { rtx_est[t] |= 0x10; }
+void main(void)
+{
+    os_create_task(0); rtx_yo = 0;
+    TMOD = TMOD & 0xF0 | 1; TL0 = 0xFF; TH0 = 0xFF; TR0 = 1; ET0 = 1;
+    rtx_go(0);
+}
+`;
+// cambio de pila: guarda la de la tarea actual y coloca la de la nueva en el mismo sitio
+const asm = (n, tasks) => (tasks = [...tasks, 'rtx_fin']) && `NAME RTX
+PUBLIC RTX_GO, RTX_SW, RTX_PILA, RTX_TABLA
+EXTRN DATA (rtx_yo)
+${[...new Set(tasks.filter(t => t))].map(t => `EXTRN CODE (${t})`).join('\n')}
+RTXI SEGMENT IDATA
+RSEG RTXI
+RTX_PILA: DS ${n * NEST(n)}
+RTXD SEGMENT DATA
+RSEG RTXD
+RTX_BASE: DS 1
+RTXC SEGMENT CODE
+RSEG RTXC
+RTX_TABLA: DW ${tasks.map(t => t || '0').join(',')}
+RTX_GO: MOV RTX_BASE,SP
+ SJMP PON
+RTX_SW: MOV A,rtx_yo
+ MOV B,#${NEST(n)}
+ MUL AB
+ ADD A,#RTX_PILA
+ MOV R0,A
+ MOV A,SP
+ CLR C
+ SUBB A,RTX_BASE
+ CJNE A,#${NEST(n)},CMPN
+CMPN: JNC $ ; demasiadas llamadas anidadas al esperar
+ MOV @R0,A
+ MOV R5,A
+ MOV R1,RTX_BASE
+GUARDA: INC R0
+ INC R1
+ MOV A,@R1
+ MOV @R0,A
+ DJNZ R5,GUARDA
+PON: MOV rtx_yo,R7
+ MOV A,R7
+ MOV B,#${NEST(n)}
+ MUL AB
+ ADD A,#RTX_PILA
+ MOV R0,A
+ MOV A,@R0
+ MOV R5,A
+ ADD A,RTX_BASE
+ MOV SP,A
+ MOV R1,RTX_BASE
+SACA: INC R0
+ INC R1
+ MOV A,@R0
+ MOV @R1,A
+ DJNZ R5,SACA
+ SETB EA
+ RET
+END
+`;
+g.LIB51.H['rtx51tny.h'] = H; g.RTX51 = { src, asm, LEVELS };
+})(globalThis);
+</script>
+<script>
+/* Lector de objetos y bibliotecas OMF51 (.OBJ y .LIB de Keil y de otros ensambladores).
+   Cada módulo se convierte en un fuente de ensamblador reubicable que entra en el enlazado normal. */
+(function (g) {
+'use strict';
+const TY = ['CODE', 'XDATA', 'DATA', 'IDATA', 'BIT'], hx = (v, n) => g.ASM51.hxa(v, n);
+function parse(b) { // devuelve los módulos del archivo
+  const mods = []; let i = 0, m = null; if (![0x02, 0x2C, 0x70].includes(b[0])) throw new Error('no es un archivo OMF51');
+  while (i + 3 <= b.length) {
+    const t = b[i], n = b[i + 1] | b[i + 2] << 8; if (!n || i + 3 + n > b.length) { if (t === 0 || t === 0xFF) { i++; continue; } throw new Error('archivo OMF51 incompleto'); }
+    const r = b.subarray(i + 3, i + 2 + n); let s = t + (n & 255) + (n >> 8); for (let k = 0; k < n; k++) s += b[i + 3 + k]; if (s & 255) throw new Error(`suma de comprobación incorrecta en ${hx(i, 4)}`); i += 3 + n;
+    let p = 0; const by = () => r[p++], wd = () => r[p++] | r[p++] << 8, nm = () => { const k = by(); let s = ''; for (let j = 0; j < k; j++) s += String.fromCharCode(by()); return s; };
+    if (t === 0x02) { m = { name: nm(), segs: new Map(), ext: new Map(), pub: [], data: [], fix: [] }; mods.push(m); continue; } if (t === 0x26 || t === 0x28 || t === 0x2A) break; if (!m) continue;
+    const w = t & 1, id = () => w ? wd() : by(); // los tipos impares llevan identificadores de 16 bits
+    switch (t & 0xFE) {
+      case 0x0E: while (p < r.length) { const q = id(), info = by(), rel = by(); by(); const base = wd(), size = wd(); m.segs.set(q, { id: q, ty: info & 7, rel, base, size: info & 0x80 && !size ? 65536 : size, name: nm() }); } break;
+      case 0x18: while (p < r.length) { by(); const q = id(); const info = by(); by(); m.ext.set(q, { name: nm(), ty: info & 7 }); } break;
+      case 0x16: while (p < r.length) { const seg = id(), info = by(), off = wd(); by(); m.pub.push({ seg, ty: info & 7, off, name: nm() }); } break;
+      case 0x06: { const seg = id(), off = wd(), d = { seg, off, b: r.slice(p), fx: [] }; m.data.push(d); m.last = d; break; }
+      case 0x08: while (p < r.length) { const loc = wd(), ty = by(), blk = by(), q = id(), off = wd(); if (blk > 2) { by(); continue; } if (m.last) m.last.fx.push({ loc, ty, blk, id: q, off }); } break;
+    }
+  }
+  return mods;
+}
+const names = m => m.pub.map(p => p.name), needs = m => { const s = new Set(); for (const d of m.data) for (const f of d.fx) if (f.blk === 2 && m.ext.has(f.id)) s.add(m.ext.get(f.id).name); return s; };
+function toAsm(m) {
+  const o = [`NAME ${m.name.replace(/[^\w?]/g, '_')}`], sg = q => `?S${q.id}`, need = needs(m), segOf = q => m.segs.get(q);
+  for (const n of need) o.push(`EXTRN ${'CODE'} (${n})`); for (const p of m.pub) o.push(`PUBLIC ${p.name}`);
+  for (const p of m.pub) if (!segOf(p.seg)) o.push(`${p.name} ${TY[p.ty] || 'EQU'} ${hx(p.off, 4)}`);
+  const bySeg = new Map(); for (const d of m.data) { if (!bySeg.has(d.seg)) bySeg.set(d.seg, []); bySeg.get(d.seg).push(d); }
+  for (const q of m.segs.values()) {
+    const pubs = m.pub.filter(p => p.seg === q.id), T = TY[q.ty]; if (!T) throw new Error(`tipo de segmento desconocido en ${m.name}`);
+    if (q.rel === 0) o.push(`${{ CODE: 'CSEG', XDATA: 'XSEG', DATA: 'DSEG', IDATA: 'ISEG', BIT: 'BSEG' }[T]} AT ${hx(q.base, 4)}`, `${sg(q)} EQU ${hx(q.base, 4)}`);
+    else o.push(`${sg(q)}S SEGMENT ${T === 'DATA' && q.rel === 2 ? 'BDATA' : T}`, `RSEG ${sg(q)}S`, `${sg(q)}:`);
+    const base = q.rel === 0 && (bySeg.get(q.id) || []).some(d => d.off >= q.base && q.base) ? q.base : 0; // en segmentos absolutos el desplazamiento puede ser la dirección
+    const ini = q.name === '?C_INITSEG'; if (ini) { m.ini = `?INI_${m.uid || 0}`; o.push(`PUBLIC ${m.ini}`, m.ini + ':'); } const at = new Map(); for (const p of pubs) { const x = p.off - (q.rel === 0 && p.off >= q.base ? q.base : 0); if (!at.has(x)) at.set(x, []); at.get(x).push(p.name); }
+    if (T !== 'CODE') { let x = 0; for (const k of [...at.keys()].sort((a, b) => a - b)) { if (k > x) o.push(`${T === 'BIT' ? 'DBIT' : 'DS'} ${k - x}`); at.get(k).forEach(n => o.push(n + ':')); x = Math.max(x, k); } if (q.size > x) o.push(`${T === 'BIT' ? 'DBIT' : 'DS'} ${q.size - x}`); continue; }
+    const N = q.size, cell = new Array(N).fill(null); for (const d of bySeg.get(q.id) || []) d.b.forEach((v, k) => { const a = d.off - base + k; if (a < N) cell[a] = String(v); });
+    for (const d of bySeg.get(q.id) || []) for (const f of d.fx) {
+      const a = d.off - base + f.loc, e = `(${f.blk === 2 ? (m.ext.get(f.id) || {}).name : sg({ id: f.id })}+${f.off})`; if (f.blk !== 2 && !segOf(f.id)) throw new Error(`referencia sin destino en ${m.name}`);
+      const x = d.b[f.loc];
+      switch (f.ty) { // 0 bajo, 1 byte, 2 relativo, 3 alto, 4 palabra, 5 en bloque de 2 KB, 6 bit
+        case 0: cell[a] = `LOW ${e}`; break; case 1: case 6: case 7: cell[a] = `LOW ${e}`; break; case 2: cell[a] = `LOW (${e}-(${sg(q)}+${a + 1}))`; break; case 3: cell[a] = `HIGH ${e}`; break;
+        case 4: cell[a] = `HIGH ${e}`; cell[a + 1] = `LOW ${e}`; break; case 5: cell[a] = `((HIGH ${e} AND 7)*32)+${x & 31}`; cell[a + 1] = `LOW ${e}`; break; default: throw new Error(`tipo de ajuste ${f.ty} no admitido en ${m.name}`);
+      }
+    }
+    let run = [], gap = 0; const flush = () => { while (run.length) o.push('DB ' + run.splice(0, 16).join(',')); if (gap) { o.push(`DS ${gap}`); gap = 0; } };
+    for (let a = 0; a <= N; a++) { if (at.has(a)) { flush(); at.get(a).forEach(n => o.push(n + ':')); } if (a === N) break; if (cell[a] === null) { if (run.length) flush(); gap++; } else { if (gap) flush(); run.push(cell[a]); } } flush(); if (ini) o.push('DB 0');
+  }
+  o.push('END'); return o.join('\n');
+}
+// en el proyecto se guardan como texto: un resumen legible y el contenido en base 64
+const MARK = ';OMF51:', b64 = b => { let s = ''; for (let i = 0; i < b.length; i += 8190) s += btoa(String.fromCharCode(...b.subarray(i, i + 8190))) + '\n'; return s; };
+function toText(name, b) { const M = parse(b); return `; ${name}: ${M.length} módulo${M.length === 1 ? '' : 's'} OMF51. Archivo binario: no lo modifique aquí.\n` + M.map(m => `;   ${m.name}: ${names(m).join(', ') || 'sin símbolos públicos'}`).join('\n') + `\n${MARK}\n` + b64(b).replace(/(.{100})/g, '$1\n'); }
+function fromText(t) { const k = t.indexOf(MARK); if (k < 0) throw new Error('el archivo está dañado: vuelva a importarlo'); const s = atob(t.slice(k + MARK.length).replace(/\s+/g, '')); return parse(Uint8Array.from(s, c => c.charCodeAt(0))); }
+// rutinas auxiliares que Keil toma de su biblioteca, con el mismo convenio de registros (puntero R3 = tipo, R2:R1 = dirección)
+const keep = f => ` MOV A,R2\n PUSH ACC\n MOV A,R3\n PUSH ACC\n LCALL ${f}\n POP ACC\n MOV R3,A\n POP ACC\n MOV R2,A\n RET\n`;
+const AUX = {
+  '?C?IMUL': [' LJMP ?C_IMUL\n', '?C_IMUL'], '?C?UIDIV': [keep('?C_UIDIV'), '?C_UIDIV'], '?C?SIDIV': [keep('?C_SIDIV'), '?C_SIDIV'],
+  '?C?CLDPTR': [` CJNE R3,#1,K1\n MOV DPL,R1\n MOV DPH,R2\n MOVX A,@DPTR\n RET\nK1: CJNE R3,#0,K2\n MOV A,@R1\n RET\nK2: CJNE R3,#0FEH,K3\n MOVX A,@R1\n RET\nK3: MOV DPL,R1\n MOV DPH,R2\n CLR A\n MOVC A,@A+DPTR\n RET\n`],
+  '?C?CLDOPTR': [` CJNE R3,#0,O1\n MOV A,R1\n ADD A,DPL\n XCH A,R0\n PUSH ACC\n MOV A,@R0\n XCH A,R0\n POP ACC\n XCH A,R0\n RET\nO1: MOV A,DPL\n ADD A,R1\n MOV DPL,A\n MOV A,DPH\n ADDC A,R2\n MOV DPH,A\n CJNE R3,#1,O2\n MOVX A,@DPTR\n RET\nO2: CLR A\n MOVC A,@A+DPTR\n RET\n`],
+  '?C?CSTPTR': [` CJNE R3,#0,T1\n MOV @R1,A\n RET\nT1: CJNE R3,#0FEH,T2\n MOVX @R1,A\n RET\nT2: MOV DPL,R1\n MOV DPH,R2\n MOVX @DPTR,A\n RET\n`],
+  '?C?COPY': [` MOV A,R7\n JNZ P0\n MOV A,R6\n JZ P5\n DEC R6\nP0: DEC R7\n LCALL ?C?CLDPTR\n CJNE R5,#0,P1\n MOV @R0,A\n INC R0\n SJMP P3\nP1: MOV DPL,R0\n MOV DPH,R4\n MOVX @DPTR,A\n INC R0\n CJNE R0,#0,P3\n INC R4\nP3: INC R1\n CJNE R1,#0,P4\n INC R2\nP4: SJMP ?C?COPY\nP5: RET\n`, , '?C?CLDPTR'],
+  '?C?SLCMP': [` MOV A,R3\n SUBB A,R7\n MOV A,R2\n SUBB A,R6\n MOV A,R1\n SUBB A,R5\n MOV A,R4\n MOV B,A\n XRL B,#80H\n MOV A,R0\n PUSH PSW\n XRL A,#80H\n POP PSW\n SUBB A,B\n RET\n`]
+};
+function aux(miss) { // módulo con las que falten
+  const l = new Set(), rt = new Set(), add = x => { if (l.has(x) || !AUX[x]) return; l.add(x); const [, r, d] = AUX[x]; if (r) [r, ...(g.LIB51.RTDEP[r] || [])].forEach(y => rt.add(y)); if (d) add(d); }; miss.forEach(add);
+  return { names: l, text: [...l].map(x => 'PUBLIC ' + x).join('\n') + '\nQ SEGMENT CODE\nRSEG Q\n' + [...l].map(x => `${x}:\n${AUX[x][0]}`).join('') + [...rt].map(x => g.LIB51.RT[x]).join('') + 'END' };
+}
+// arranque: variables con valor inicial de los objetos (tabla ?C_INITSEG de Keil)
+const initMod = mods => `PUBLIC ?INITOBJ
+${mods.map(m => `EXTRN CODE (${m.ini})`).join('\n')}
+Q SEGMENT CODE
+RSEG Q
+?INITOBJ:
+${mods.map(m => ` MOV DPTR,#${m.ini}\n LCALL TABLA\n`).join('')} RET
+LEE: CLR A
+ MOVC A,@A+DPTR
+ INC DPTR
+ RET
+FINT: RET
+TABLA: LCALL LEE
+ JZ FINT
+ MOV R4,A
+ ANL A,#1FH
+ MOV R7,A
+ MOV R6,#1
+ MOV A,R4
+ JNB ACC.5,CORTO
+ MOV A,R7
+ MOV R6,A
+ LCALL LEE
+ MOV R7,A
+ JZ CORTO
+ INC R6
+CORTO: MOV A,R4
+ ANL A,#0C0H
+ MOV R5,A
+ CJNE R5,#0C0H,DIRE
+UNBIT: LCALL LEE
+ MOV R4,A
+ ANL A,#7
+ MOV R2,A
+ INC R2
+ MOV A,R4
+ ANL A,#7FH
+ RR A
+ RR A
+ RR A
+ ANL A,#0FH
+ ORL A,#20H
+ MOV R0,A
+ MOV A,#80H
+GIRA: RL A
+ DJNZ R2,GIRA
+ MOV R3,A
+ MOV A,R4
+ JNB ACC.7,PONE0
+ MOV A,R3
+ ORL A,@R0
+ SJMP PONE
+PONE0: MOV A,R3
+ CPL A
+ ANL A,@R0
+PONE: MOV @R0,A
+ DJNZ R7,UNBIT
+ DJNZ R6,UNBIT
+ SJMP TABLA
+DIRE: MOV R2,#0
+ CJNE R5,#40H,UNA
+ LCALL LEE
+ MOV R2,A
+UNA: LCALL LEE
+ MOV R0,A
+COPIA: LCALL LEE
+ CJNE R5,#0,FUERA
+ MOV @R0,A
+ INC R0
+ SJMP SIGUE
+FUERA: CJNE R5,#40H,PAG
+ PUSH DPL
+ PUSH DPH
+ MOV DPL,R0
+ MOV DPH,R2
+ MOVX @DPTR,A
+ INC DPTR
+ MOV R0,DPL
+ MOV R2,DPH
+ POP DPH
+ POP DPL
+ SJMP SIGUE
+PAG: MOVX @R0,A
+ INC R0
+SIGUE: DJNZ R7,COPIA
+ DJNZ R6,COPIA
+ SJMP TABLA
+END`;
+g.OMF51 = { AUX, aux, initMod, parse, toAsm, names, needs, toText, fromText };
+})(globalThis);
+</script>
+<script>
 /* Compilador C para 8051 con extensiones estilo C51. Compila todo el programa a ensamblador. */
 (function (g) {
 'use strict';
@@ -1657,6 +2011,7 @@ function preprocess(file, files, defs, diag) {
   }
   run(file, files[file]);
   try { flush(); } catch (e) { if (!(e instanceof CErr)) throw e; diag(e); }
+  if (mac.has('__RTX51TNY_H__') && file !== '<rtx>') { const v = mac.get('INT_CLOCK').body.map(t => t.v).join(''); defs.rtxClock = Math.min(65000, Math.max(1000, parseInt(v) || 10000)); }
   return out;
 }
 
@@ -1673,7 +2028,7 @@ const fbuf = new DataView(new ArrayBuffer(4));
 const fbits = v => { fbuf.setFloat32(0, v); return fbuf.getUint32(0); };
 const SPK = { data: 'data', bdata: 'bdata', idata: 'idata', xdata: 'xdata', pdata: 'xdata', code: 'code' };
 const TYK = new Set(['void', 'char', 'short', 'int', 'long', 'float', 'double', 'signed', 'unsigned', 'struct', 'union', 'enum', 'bit', 'const', 'volatile', 'static', 'extern', 'register', 'auto', 'typedef', 'sbit', 'sfr', 'sfr16', ...Object.keys(SPK)]);
-const KW = new Set([...TYK, 'if', 'else', 'while', 'do', 'for', 'switch', 'case', 'default', 'break', 'continue', 'return', 'goto', 'sizeof', 'interrupt', 'using', 'reentrant', 'small', 'compact', 'large', '_at_']);
+const KW = new Set([...TYK, 'if', 'else', 'while', 'do', 'for', 'switch', 'case', 'default', 'break', 'continue', 'return', 'goto', 'sizeof', 'interrupt', 'using', 'reentrant', 'small', 'compact', 'large', '_at_', '_task_', '_priority_']);
 
 function compile(cfiles, opts) {
   opts = Object.assign({ model: 'SMALL', files: {}, ram: 256, xram: 0, asmPublics: new Set() }, opts);
@@ -1687,7 +2042,7 @@ function compile(cfiles, opts) {
   const strs = new Map(), allVars = [], allFns = [], vectors = []; let useFpArg = 0, vaMax = 0, banks = 1;
   const usedNames = new Set(); const uniq = n => { let x = n; while (usedNames.has(x)) x = n + '?' + ++uid; usedNames.add(x); return x; };
   let anyF = false; const pfs = [];
-  let ft, scopes, tags, fn, modn = 0, isLib = false; // estado del módulo
+  const tasks = []; let ft, scopes, tags, fn, modn = 0, isLib = false; // estado del módulo
 
   // ================= construcción de expresiones =================
   const K = (v, t) => ({ op: 'const', v: isF(t) ? v : wrap(v, t), t });
@@ -2009,7 +2364,7 @@ function compile(cfiles, opts) {
         next(); let params = [], va = false; const names = [];
         if (is(')')) params = null; else if (is('void') && la(1).v === ')') next();
         else if (!abs && P().k === 'id' && !KW.has(P().v) && !isType() && (la(1).v === ',' || la(1).v === ')')) { const kr = []; do { const t = next(); if (t.k !== 'id') err('se esperaba el nombre de un parámetro', t); kr.push(t); } while (acc(',')); need(')'); return { k: 'func', ret: t, params: null, va, size: 0, kr }; } // definición al estilo antiguo (K&R)
-        else do { if (acc('...')) { va = true; break; } const s = declSpecs(), d = declarator(s, true); let q = d.t; let ps = d.sp; if (q.k === 'arr') q = ptr(q.of, d.sp && d.sp !== 'bdata' ? d.sp : null), ps = null; else if (q.k === 'func') q = ptr(q, 'code'); else if (q.k === 'ptr' && ps === 'code') { q = ptr(q.to, 'code'); ps = null; } params.push(q); names.push({ n: d.name, sp: ps, tok: cur }); } while (acc(','));
+        else do { if (acc('...')) { va = true; break; } if (params.length && P().k === 'id' && !KW.has(P().v) && !isType() && (la(1).v === ',' || la(1).v === ')')) { const t = next(); warn(`el parámetro '${t.v}' no tiene tipo: se toma como int`, t); params.push(T.s16); names.push({ n: t.v, sp: null, tok: t }); continue; } const s = declSpecs(), d = declarator(s, true); let q = d.t; let ps = d.sp; if (q.k === 'arr') q = ptr(q.of, d.sp && d.sp !== 'bdata' ? d.sp : null), ps = null; else if (q.k === 'func') q = ptr(q, 'code'); else if (q.k === 'ptr' && ps === 'code') { q = ptr(q.to, 'code'); ps = null; } params.push(q); names.push({ n: d.name, sp: ps, tok: cur }); } while (acc(','));
         need(')'); if (!pnames) pnames = names; return { k: 'func', ret: t, params, va, size: 0 };
       }
       return t;
@@ -2057,10 +2412,11 @@ function compile(cfiles, opts) {
       return { op: 'deref', p: re(opAssign('+', l, K(isP(ty) ? 3 : Math.max(2, ty.size), T.s16)), ptr(ty, 'idata')), off: -ty.size, t: ty, sp: 'idata' };
     }
     if (t.k === 'id' && !KW.has(t.v)) {
-      const s = lookup(t.v);
+      let s = lookup(t.v);
+      if (!s && is('(')) { const l = t.v.toLowerCase(), c = []; for (const m of scopes) for (const [n, x] of m) if (n.toLowerCase() === l && x.t && x.t.k === 'func') c.push([n, x]); if (c.length === 1) { s = c[0][1]; warn(`'${t.v}' no está declarada: se usa '${c[0][0]}' (µVision no distingue mayúsculas al enlazar)`, t); } }
       if (!s) { if (is('(')) err(`la función '${t.v}' no está declarada (falta el prototipo o el #include)`, t); err(`identificador no declarado '${t.v}'`, t); }
       if (s.k === 'enum') return K(s.v, T.s16); if (s.k === 'typedef') err(`uso no válido del tipo '${t.v}'`, t);
-      s.refd = true; return { op: 'var', s, off: 0, t: s.t };
+      s.refd = true; s.nref = (s.nref || 0) + 1; return { op: 'var', s, off: 0, t: s.t };
     }
     if (t.v === '(' && t.k === 'p') { const e = expr(); need(')'); return e; }
     err(`error de sintaxis cerca de '${t.k === 'asm' ? 'asm' : t.v}'`, t);
@@ -2175,8 +2531,8 @@ function compile(cfiles, opts) {
       const d = declarator(sp), nt = cur; if (!d.name) err('falta el nombre en la declaración');
       if (sp.sto === 'typedef') { scopes[0].set(d.name, { k: 'typedef', t: d.t, sp: d.stars ? null : d.sp }); first = false; continue; }
       if (d.t.k === 'func') {
-        let isr = null, us = null, attr = true;
-        while (attr) { if (acc('interrupt')) isr = constInt(); else if (acc('using')) { us = constInt(); if (us < 0 || us > 3) err('banco de registros no válido'); } else if (is('reentrant') || is('small') || is('compact') || is('large')) next(); else attr = false; }
+        let isr = null, us = null, attr = true, task = null;
+        while (attr) { if (acc('interrupt')) isr = constInt(); else if (is('_task_')) { const t = next(); task = constInt(); if (task < 0 || task > 15) err('el número de tarea debe estar entre 0 y 15', t); if (!opts.rtxClock) err('falta #include <rtx51tny.h>', t); if (tasks[task]) err(`la tarea ${task} está definida más de una vez`, t); if (d.t.params && d.t.params.length) err('una tarea no puede tener parámetros'); } else if (acc('_priority_')) { constInt(); warn('la prioridad de las tareas no se tiene en cuenta'); } else if (acc('using')) { us = constInt(); if (us < 0 || us > 3) err('banco de registros no válido'); } else if (is('reentrant') || is('small') || is('compact') || is('large')) next(); else attr = false; }
         if (d.t.kr) oldParams(d);
         const body = is('{'); let s = scopes[0].get(d.name) || (sp.sto !== 'static' ? globals.get(d.name) : null);
         if (d.t.ret.k === 'arr') err('una función no puede devolver un array; use un puntero');
@@ -2186,6 +2542,7 @@ function compile(cfiles, opts) {
         else if (s && !isLib && d.t.params && s.t.params && (d.t.params.length !== s.t.params.length || !same(d.t.ret, s.t.ret) || d.t.params.some((p, i) => !same(p, s.t.params[i]))) && !(s.lib)) err(`la declaración de '${d.name}' no coincide con la anterior`);
         if (!s) { s = { k: 'fn', name: d.name, t: d.t, lab: uniq('_' + d.name), lib: isLib, file: nt.f, stat: sp.sto === 'static' }; if (!s.stat) globals.set(d.name, s); }
         scopes[0].set(d.name, s);
+        if (body && isLib && !s.lib) s.lib = true; if (body && task !== null) { tasks[task] = s; s.task = task; }
         if (body) {
           if (!first) err('error de sintaxis'); if (s.def) err(`la función '${d.name}' ya está definida`, nt);
           if (isr !== null) { if (isr < 0 || isr > 31) err('número de interrupción no válido'); if (d.t.params && d.t.params.length) err('una interrupción no puede tener parámetros'); s.isr = { n: isr, us }; if (us !== null) banks = Math.max(banks, us + 1); vectors.push(s); }
@@ -2295,6 +2652,8 @@ function compile(cfiles, opts) {
   module('<lib>', { '<lib>': LIBC }, true); 
   { const e = errors.slice(); if (e.length) return { ok: false, errors: e, asm: '' }; }
   for (const f of cfiles) module(f, opts.files, false);
+  const rtx = tasks.length ? { n: tasks.length, tasks: Array.from(tasks, (s, i) => s ? '?TAREA' + i : null) } : null;
+  if (rtx) { if (globals.has('main') && globals.get('main').def) { report('error', "con tareas no hay función 'main': el sistema empieza por la tarea 0", null); return { ok: false, errors, asm: '' }; } if (!tasks[0]) { report('error', 'falta la tarea 0, por la que empieza el sistema', null); return { ok: false, errors, asm: '' }; } for (const n of ['RTX_GO', 'RTX_SW', 'RTX_PILA', 'RTX_TABLA', '_RTX_GO', '_RTX_SW']) opts.asmPublics.add(n); module('<rtx>', { '<rtx>': '#include <reg52.h>\n#include <rtx51tny.h>\n' + g.RTX51.src(rtx.n, opts.rtxClock) }, true); }
   const fail = () => ({ ok: false, errors, asm: '' });
   if (errors.some(e => e.sev === 'error')) return fail();
   const main = globals.get('main'); cur = null;
@@ -2626,18 +2985,22 @@ function compile(cfiles, opts) {
       case 'asm': for (const [t, l] of s.v) { out.push(`\t?LN ${l},${s.f}`); out.push({ asm: t }); } return;
     }
   }
+  // un contador que solo aparece en bucles de espera no necesita guardarse al terminar
+  const seen = new Map(); const onlyDelay = v => { const f = F; if (!seen.has(f)) { const m = new Map(); (function w(x) { if (!x || typeof x !== 'object') return; if (Array.isArray(x)) return x.forEach(w); if (x.s === 'for') { const q = delayShape(x); if (q) m.set(q.v.s, (m.get(q.v.s) || 0) + 3); } for (const k of ['a', 'b']) if (x[k] && typeof x[k] === 'object' && (Array.isArray(x[k]) || typeof x[k].s === 'string')) w(x[k]); })(f.body); seen.set(f, m); } return seen.get(f).get(v) === v.nref && !v.stat; };
   // for (v = K0; v < K; v++); con cuerpo vacío: mismo bucle INC/CJNE que genera Keil (3 ciclos por vuelta con 8 bits; con 16, 8 si el límite es menor de 256 y 5 si no)
-  function delayLoop(s) {
+  function delayShape(s) {
     if (!s.i || !s.c || !s.n || !isEmpty(s.b)) return false; const un = e => { while (e && e.op === 'cast' && isI(e.t) && e.a.t && e.t.size >= e.a.t.size) e = e.a; return e; };
     const i = s.i, c = un(s.c), inc = s.n; if (i.op !== 'assign' || inc.op !== 'incdec' || c.op !== 'cmp') return false;
     const v = i.l, k0 = un(i.r), w = inc.l, cv = un(c.a), k = un(c.b); if (!v || !w || !cv || !k || !k0) return false;
     if (v.op !== 'var' || !v.s.local || v.off || !isI(v.t) || v.t.size > 2 || k0.op !== 'const' || k.op !== 'const' || inc.d !== 1) return false;
     for (const x of [w, cv]) if (x.op !== 'var' || x.s !== v.s || x.off || x.t.size !== v.t.size) return false;
     const n = v.t.size, mx = (n === 1 ? 256 : 65536) / (v.t.u ? 1 : 2) - 1, end = c.o === '<' || c.o === '!=' ? k.v : c.o === '<=' ? k.v + 1 : -1;
-    if (k0.v < 0 || end <= k0.v || end > mx) return false;
-    ln(s); const t = newLab();
-    if (n === 1) { mv('R7', `#${k0.v}`); lb(t); em('INC R7'); em(`CJNE R7,#${end},${t}`); genAssign(assign(v, tmpNode(['R7'], v.t), true), false); }
-    else { const m = newLab(); mv('R7', `#${k0.v & 255}`); mv('R6', `#${k0.v >> 8}`); lb(t); em('INC R7'); em(`CJNE R7,#0,${m}`); em('INC R6'); lb(m); if (end < 256) { em('MOV A,R7'); em(`XRL A,#${end}`); em('ORL A,R6'); em(`JNZ ${t}`); } else { em(`CJNE R6,#${end >> 8},${t}`); em(`CJNE R7,#${end & 255},${t}`); } genAssign(assign(v, tmpNode(['R7', 'R6'], v.t), true), false); }
+    if (k0.v < 0 || end <= k0.v || end > mx) return false; return { v, k0, end, n };
+  }
+  function delayLoop(s) {
+    const q = delayShape(s); if (!q) return false; const { v, k0, end, n } = q, keep = !onlyDelay(v.s); ln(s); const t = newLab();
+    if (n === 1) { mv('R7', `#${k0.v}`); lb(t); em('INC R7'); em(`CJNE R7,#${end},${t}`); if (keep) genAssign(assign(v, tmpNode(['R7'], v.t), true), false); }
+    else { const m = newLab(); mv('R7', `#${k0.v & 255}`); mv('R6', `#${k0.v >> 8}`); lb(t); em('INC R7'); em(`CJNE R7,#0,${m}`); em('INC R6'); lb(m); if (end < 256) { em('MOV A,R7'); em(`XRL A,#${end}`); em('ORL A,R6'); em(`JNZ ${t}`); } else { em(`CJNE R6,#${end >> 8},${t}`); em(`CJNE R7,#${end & 255},${t}`); } if (keep) genAssign(assign(v, tmpNode(['R7', 'R6'], v.t), true), false); }
     return true;
   }
   const isEmpty = b => b.s === 'block' && b.b.every(isEmpty);
@@ -2677,7 +3040,7 @@ function compile(cfiles, opts) {
     const seg = { data: 'DATA', bdata: 'BDATA', idata: 'IDATA', xdata: 'XDATA', code: 'CODE', bit: 'BIT' }[s.sp];
     const sg = `?${s.sp.slice(0, 2).toUpperCase()}?${s.lab}`; const L = [];
     if (s.at !== undefined) L.push(`\t${{ data: 'DSEG', bdata: 'DSEG', idata: 'ISEG', xdata: 'XSEG', code: 'CSEG', bit: 'BSEG' }[s.sp]} AT ${s.at}`); else { L.push(`${sg} SEGMENT ${seg}`); L.push(`\tRSEG ${sg}`); }
-    L.push(`${s.lab}:`); if (!s.fn && !s.lib) L.push(`\t?PUB ${s.name},${s.lab}`);
+    L.push(`${s.lab}:`); if (!s.fn && (!s.lib || /^rtx_/.test(s.name))) L.push(`\t?PUB ${s.name},${s.lab}`);
     if (s.sp === 'bit') { L.push('\tDBIT 1'); if (s.init && s.init[0].e.v) inits.push(['\tSETB ' + s.lab]); secs.push(L); return; }
     let bytes = null;
     if (s.init) { bytes = s.init[0] && s.init[0].bytes ? s.init[0].bytes.map(String) : new Array(s.t.size).fill('0'); if (!(s.init[0] && s.init[0].bytes)) for (const x of s.init) { const o = operand(x.e); if (!o) { report('error', 'inicializador no constante', { f: s.file, l: s.line }); return; } o.forEach((b, i) => bytes[x.off + x.t.size - 1 - i] = b.slice(1)); } }
@@ -2697,21 +3060,22 @@ function compile(cfiles, opts) {
   }
   const xz = [];
   try {
-    for (const s of allFns) if (!s.lib && s.def) use(s); for (const v of allVars) if (!v.lib && v.def && !v.local) use(v);
+    for (const s of allFns) if (!s.lib && s.def) use(s); for (const v of allVars) if (!v.lib && v.def && !v.local) use(v); if (rtx) { use(main); ['rtx_reloj', 'rtx_fin'].forEach(n => use(globals.get(n))); }
     while (queue.length) { const s = queue.shift(); if (s.k === 'fn') { if (s.def) body(s); } else emitVar(s); }
   } catch (e) { if (!(e instanceof CErr)) throw e; diag(e); }
   if (errors.some(e => e.sev === 'error')) return fail();
 
   // ---- reparto de memoria superpuesta (overlay) ----
   for (const f of allFns) if (f.def && f.def.ind) for (const t of taken) edge(f, t);
-  const frame = new Map(), base = new Map(); const gen0 = chunks.map(c => c.s);
-  for (const s of gen0) { let n = 0; s.def.frameVars = []; for (const v of s.def.locals) if (v.sp === 'data' && (v.q || !v.lib)) { s.def.frameVars.push([v, n]); n += v.t.size; } s.def.tmpOff = n; frame.set(s, n + s.def.tmpMax); }
+  if (opts.objNeeds) { const back = allFns.filter(f => f.def && !f.lib && (opts.objNeeds.has('_' + f.name.toUpperCase()) || opts.objNeeds.has(f.name.toUpperCase()))); for (const l of [...edges.values()]) for (const f of [...l]) if (f.k === 'fn' && !f.def) back.forEach(x => edge(f, x)); }
+  const frame = new Map(), base = new Map(); const gen0 = chunks.map(c => c.s); optimize();
+  for (const s of gen0) { let n = 0; s.def.frameVars = []; for (const v of s.def.locals) if (v.sp === 'data' && v.reg === undefined && (v.q || !v.lib)) { s.def.frameVars.push([v, n]); n += v.t.size; } s.def.tmpOff = n; frame.set(s, n + s.def.tmpMax); }
   const grp = new Map(); for (const s of gen0) { const c = scc.get(s); if (c !== undefined) { if (!grp.has(c)) grp.set(c, []); grp.get(c).push(s); } }
   let total = 0; const mainSet = new Set(), seenBy = new Map();
   function place(root, b0) {
     const vis = new Set();
     const go = (s, b, d) => {
-      if (!frame.has(s) || d > 400) return; vis.add(s); const c = scc.get(s);
+      if (d > 400 || !frame.has(s) && !edges.has(s)) return; if (!frame.has(s)) frame.set(s, 0); vis.add(s); const c = scc.get(s);
       if (c !== undefined) { const m = grp.get(c); if (base.has(m[0]) && base.get(m[0]) >= b && m.every(x => vis.has(x))) return; let p = Math.max(b, base.get(m[0]) || 0); for (const x of m) { base.set(x, p); p += frame.get(x); vis.add(x); } total = Math.max(total, p); for (const x of m) for (const y of edges.get(x) || []) if (scc.get(y) !== c) go(y, p, d + 1); return; }
       if (base.has(s) && base.get(s) >= b && done.has(s)) return; const p = Math.max(b, base.has(s) ? base.get(s) : 0); base.set(s, p); done.add(s); total = Math.max(total, p + frame.get(s)); for (const y of edges.get(s) || []) go(y, p + frame.get(s), d + 1);
     };
@@ -2720,13 +3084,60 @@ function compile(cfiles, opts) {
   const isrs = new Set(vectors); const called = new Set(); for (const [a, b] of edges) for (const x of b) if (x !== a) called.add(x);
   const reachOf = r => { const v = new Set(), g2 = x => { if (v.has(x)) return; v.add(x); for (const y of edges.get(x) || []) g2(y); }; g2(r); return v; };
   for (const x of place(main, 0)) mainSet.add(x);
-  for (const s of gen0) if (!isrs.has(s) && !called.has(s) && s !== main) { place(s, 0); if (!s.lib && !s.thunk && !opts.asmPublics.size) report('warning', `función '${s.name}' definida pero nunca llamada`, { f: s.file, l: s.def.line }); }
+  for (const s of tasks) if (s) { place(s, total).forEach(x => mainSet.add(x)); const r = [...reachOf(s)]; if (!r.some(x => /^os_(wait|switch|delete)/.test(x.name))) warn(`la tarea '${s.name}' no llama a os_wait: las demás no se ejecutarán nunca`, { f: s.file, l: s.def.line }); for (const x of r) if (!x.lib && x !== s && x.def && tasks.some(t => t && t !== s && t.task > s.task && reachOf(t).has(x)) && [...reachOf(x)].some(y => /^os_wait/.test(y.name))) warn(`'${x.name}' espera dentro y la usan varias tareas: sus variables se mezclarían`, { f: x.file, l: x.def.line }); }
+  for (const s of tasks) if (s) { const max = g.RTX51.LEVELS(rtx.n), deep = (x, d, way) => { for (const y of edges.get(x) || []) { if (way.includes(y) || y === x) continue; if (/^os_(wait|switch_task|delete_task)$/.test(y.name) && y.lib) { if (d > max) { report('error', `la tarea '${s.name}' llega a os_wait con ${d} llamadas anidadas (${way.slice(1).map(z => z.name).join(' > ')}) y como mucho caben ${max}`, { f: s.file, l: s.def.line }); return true; } } else if (!y.lib && deep(y, d + 1, [...way, y])) return true; } return false; }; deep(s, 0, [s]); }
+  for (const s of gen0) if (!isrs.has(s) && !called.has(s) && s !== main && s.task === undefined && !(rtx && s.lib)) { place(s, 0); if (!s.lib && !s.thunk && !opts.asmPublics.size) report('warning', `función '${s.name}' definida pero nunca llamada`, { f: s.file, l: s.def.line }); }
   for (const s of gen0) if (!base.has(s)) place(s, 0);
   for (const v of vectors) place(v, total);
   for (const v of vectors) { const r = reachOf(v); v.def.reach = r; const sh = [...r].filter(x => mainSet.has(x) && x !== v), by = new Set(); for (const x of sh) for (let i = 0; i < frame.get(x); i++) by.add(base.get(x) + i);
     // si las variables compartidas son pocas y están en DATA se guardan en la pila al entrar: la llamada resulta segura
-    const safe = by.size <= 24 && !sh.some(x => scc.has(x) || x.def.locals.some(l => l.q && l.sp !== 'data' && l.sp !== 'code') || x.def.statics.length); v.def.save = safe ? [...by].sort((a, b) => a - b) : []; if (safe) { if (sh.some(x => !x.lib && frame.get(x))) report('warning', `la interrupción '${v.name}' llama a funciones que también usa el programa principal (${sh.filter(x => !x.lib && frame.get(x)).map(x => x.name).join(', ')}): aquí se guardan sus variables al entrar, pero en Keil no sería seguro`, { f: v.file, l: v.def.line }); continue; }
+    const safe = by.size <= 24 && !sh.some(x => scc.has(x) || x.def.locals.some(l => l.q && l.sp !== 'data' && l.sp !== 'code') || x.def.statics.length); v.def.save = safe ? [...by].sort((a, b) => a - b) : []; if (safe) { const own = x => !x.lib && (frame.get(x) || x.def.locals.some(l => l.reg !== undefined)); if (sh.some(own)) report('warning', `la interrupción '${v.name}' llama a funciones que también usa el programa principal (${sh.filter(own).map(x => x.name).join(', ')}): aquí se guardan sus variables al entrar, pero en Keil no sería seguro`, { f: v.file, l: v.def.line }); continue; }
     for (const x of r) if (mainSet.has(x) && frame.get(x)) report('warning', `'${x.name}' se llama desde el programa principal y desde la interrupción '${v.name}'; no es reentrante`, { f: v.file, l: v.def.line }); }
+
+  // ---- parámetros y variables locales en registros ----
+  function optimize() {
+    if (opts.noreg || opts.mixed || chunks.some(c => c.out.some(x => typeof x === 'string' && /[ ,](208|21[12])(,|$)/.test(x)))) return;
+    const byLab = new Map(chunks.map(c => [c.s.lab, c])), bad = new Set(), done = new Set(), order = [], clob = new Map(), ALL = new Set([0, 1, 2, 3, 4, 5, 6, 7]);
+    const reach = (r, v = new Set()) => { if (!v.has(r)) { v.add(r); for (const y of edges.get(r) || []) reach(y, v); } return v; }; for (const v of vectors) if (v.isr.us !== null) for (const x of reach(v)) bad.add(x); // allí el banco de registros no es el 0
+    const go = c => { if (done.has(c)) return; done.add(c); for (const x of c.out) { const m = typeof x === 'string' && /^\tLCALL (.+)$/.exec(x); if (m && byLab.has(m[1])) go(byLab.get(m[1])); } order.push(c); }; chunks.forEach(go);
+    const ops = x => { const k = x.indexOf(' ', 1); return k < 0 ? [x.slice(1), []] : [x.slice(1, k), x.slice(k + 1).split(',')]; }, regs = (x, u) => { for (const m of x.matchAll(/(?:^|[ ,@])(?:AR|R)?([0-7])(?=,|$|\s)/g)) u.add(+m[1]); };
+    const rtu = new Map(), rtRegs = n => { if (!rtu.has(n)) { const u = new Set(); rtu.set(n, u); if (n === '?C_ICALL' || !RT[n]) ALL.forEach(r => u.add(r)); else { for (const l of RT[n].split('\n')) regs(l.split(';')[0], u); for (const d of RTDEP[n] || []) rtRegs(d).forEach(r => u.add(r)); } } return rtu.get(n); };
+    const plain = c => c.out.every(x => typeof x === 'string');
+    for (const c of order) {
+      const s = c.s, f = s.def, used = new Set(); if (!plain(c)) { clob.set(s, ALL); continue; }
+      for (const x of c.out) { if (x[0] !== '\t' || x.startsWith('\t?LN')) continue; const [mn, o] = ops(x); if (mn === 'LCALL') { const d = byLab.get(o[0]); (d ? clob.get(d.s) || ALL : rtRegs(o[0])).forEach(r => used.add(r)); } else regs(x.slice(1), used); }
+      const okF = !s.isr && !scc.has(s) && !bad.has(s) && s !== main || s === main && !scc.has(s), ps = f.params || [], np = ps.reduce((a, p) => a + p.t.size, 0), arr = np === 1 ? ['A'] : ['R7', 'R6', 'R5', 'R4']; let all = false, sites = [];
+      const pb = ps.flatMap(p => Array.from({ length: p.t.size }, (_, i) => off(p.lab, p.t.size - 1 - i))); // bytes de los parámetros, primero el de menor peso
+      if (okF && !s.isr && !s.thunk && s !== main && np && np <= 4 && ps.every(p => p.sp === 'data' && p.t.k !== 'struct')) {
+        let gain = 0, tot = 0; for (const d of chunks) d.out.forEach((x, i) => { if (x !== `\tLCALL ${s.lab}`) return; tot++; const got = new Map(); let g2 = 0; for (let j = i - np; j < i; j++) { const y = d.out[j]; if (typeof y !== 'string' || !y.startsWith('\tMOV ')) return; const [, [a, b]] = ops(y), k = pb.indexOf(a); if (k < 0 || got.has(k) || /^@|^[0-7]$/.test(b) || isR(b) && b !== arr[k]) return; got.set(k, b); g2 += b === arr[k] ? 2 : b === 'A' ? 1 : 1; } sites.push([d, i]); gain += g2; }); all = tot && sites.length === tot; c.gain = gain;
+      }
+      const vars = []; if (okF) {
+        const cnt = new Map(), no = new Set(), cand = new Map(); for (const v of f.locals) if (v.sp === 'data' && v.q && v.t.k !== 'struct' && v.t.k !== 'arr' && v.t.size <= 4 && (!ps.includes(v) || all)) cand.set(v.lab, v);
+        for (const x of c.out) { if (x[0] !== '\t' || x.startsWith('\t?LN')) continue; for (const o of ops(x)[1]) { const m = /^(.+?)(\+\d+)?$/.exec(o); if (cand.has(m[1])) cnt.set(m[1], (cnt.get(m[1]) || 0) + 1); else for (const l of cand.keys()) if (o.includes(l)) { const z = o[o.indexOf(l) + l.length]; if (z === undefined || !/[\w?]/.test(z)) no.add(l); } } }
+        for (let i = 0; i < f.tmpMax; i++) { const l = `${s.lab}?T+${i}`, n = c.out.reduce((a, x) => a + ops(x)[1].filter(o => o === l).length, 0); if (n) vars.push({ tmp: l, n, z: 1 }); }
+        for (const [l, v] of cand) if (!no.has(l) && cnt.get(l)) vars.push({ v, n: cnt.get(l), z: v.t.size, p: ps.includes(v) });
+      }
+      const free = r => r >= 0 && r < 8 && !used.has(r), take = new Map(); vars.sort((a, b) => !!b.p - !!a.p || b.n / b.z - a.n / a.z);
+      for (const q of vars) { let r = -1; const fit = b => { for (let i = 0; i < q.z; i++) if (!free(b + i)) return false; return true; };
+        if (q.p && np > 1) { const k = pb.indexOf(off(q.v.lab, q.z - 1)), b = 7 - k - (q.z - 1); if (fit(b)) r = b; else if (np > 1) { for (let b2 = 0; b2 + q.z <= 8 - np; b2++) if (fit(b2)) { r = b2; break; } } } else for (let b = 0; b + q.z <= 8; b++) if (fit(b)) { r = b; break; }
+        if (r < 0) continue; for (let i = 0; i < q.z; i++) { used.add(r + i); take.set(q.tmp || off(q.v.lab, i), r + i); } if (q.v) q.r = r; }
+      // ¿compensa recibir los parámetros en registros?
+      const pmap = k => take.get(pb[k]); let cost = 0; for (let k = 0; k < np; k++) { const r = pmap(k); cost += np === 1 ? r === undefined ? 2 : 1 : r === 7 - k ? 0 : 2; }
+      const conv = sites.length && c.gain > cost; // si no, los que caben en registros se escriben allí directamente desde cada llamada
+      for (const q of vars) if (q.v && q.r !== undefined) q.v.reg = q.r;
+      if (conv) {
+        for (const [d, i] of [...sites].sort((a, b) => b[1] - a[1])) { const z = []; for (let j = i - np; j < i; j++) { const [, [a, b]] = ops(d.out[j]), t = arr[pb.indexOf(a)]; if (b !== t) z.push(`\tMOV ${t},${b}`); } d.out.splice(i - np, np + 1, ...z, `\tLCALL ${s.lab}?PR`); }
+        byLab.set(s.lab + '?PR', c); f.rin = pb.map((b, k) => { const r = pmap(k); return np === 1 ? `\tMOV ${r === undefined ? b : 'R' + r},A` : r === 7 - k ? null : `\tMOV ${r === undefined ? b : r},${arr[k]}`; }).filter(x => x); if (np > 1) for (let k = 0; k < np; k++) used.add(7 - k);
+      }
+      if (take.size) c.out = c.out.map(x => {
+        if (x[0] !== '\t' || x.startsWith('\t?LN')) return x; const [mn, o] = ops(x); if (!o.some(y => take.has(y))) return x; const R = o.map(y => take.has(y) ? 'R' + take.get(y) : null), D = o.map(y => take.has(y) ? String(take.get(y)) : y); let k = -1;
+        if (mn === 'MOV') { if (R[0] && !/^@|^R[0-7]$/.test(o[1])) k = 0; else if (R[1] && !/^@|^R[0-7]$/.test(o[0])) k = 1; if (o[0] === 'C' || o[1] === 'C') k = -1; } else if (/^(INC|DEC|DJNZ)$/.test(mn)) k = 0; else if (/^(ADD|ADDC|SUBB|ANL|ORL|XRL|XCH)$/.test(mn) && o[0] === 'A') k = 1;
+        if (k >= 0 && R[k]) D[k] = R[k]; return `\t${mn} ${D.join(',')}`;
+      });
+      clob.set(s, used);
+      if (vars.length && f.tmpMax && !c.out.some(x => x.includes(s.lab + '?T'))) f.tmpMax = 0;
+    }
+  }
 
   // ---- composición final ----
   const A = []; const seg = (n, t) => { A.push(`${n} SEGMENT ${t}`, `\tRSEG ${n}`); };
@@ -2736,13 +3147,14 @@ function compile(cfiles, opts) {
   if (RTU.has('?C_ULDIV')) { seg('?DT?LIB', 'DATA'); A.push('?C_LT:', '\tDS 4'); }
   A.push('?STACK SEGMENT IDATA', '\tRSEG ?STACK', '?C_STK:');
   if (banks > 1) A.push(`\tUSING ${banks - 1}`);
-  for (const s of gen0) { const b = base.get(s); for (const [v, o] of s.def.frameVars) A.push(`${v.lab} DATA ?OV+${b + o}`); if (s.def.tmpMax) A.push(`${s.lab}?T DATA ?OV+${b + s.def.tmpOff}`); }
+  for (const s of gen0) { const b = base.get(s); for (const [v, o] of s.def.frameVars) A.push(`${v.lab} DATA ?OV+${b + o}`); if (s.def.tmpMax) A.push(`${s.lab}?T DATA ?OV+${b + s.def.tmpOff}`); for (const v of s.def.locals) if (v.reg !== undefined) A.push(`${v.lab} DATA ${v.reg}`); }
   for (const l of secs) A.push(...l);
   for (const t of topAsm) { for (const [x, l] of t.v) A.push(`\t?LN ${l},${t.f}`, x); }
   seg('?PR?START', 'CODE');
   A.push('?C_START:', `\tMOV R0,#${opts.ram - 1}`, '\tCLR A', '?C_CLR:', '\tMOV @R0,A', '\tDJNZ R0,?C_CLR', '\tMOV SP,#?C_STK-1');
   for (const s of xz) { const l = newLab(), n = s.t.size; A.push(`\tMOV DPTR,#${s.lab}`, `\tMOV R7,#${n & 255}`, `\tMOV R6,#${(n >> 8) + (n & 255 ? 1 : 0)}`, l + ':', '\tCLR A', '\tMOVX @DPTR,A', '\tINC DPTR', `\tDJNZ R7,${l}`, `\tDJNZ R6,${l}`); }
   for (const i of inits) A.push(...i);
+  if (opts.objInit) A.push('\tLCALL ?INITOBJ');
   A.push(`\tLCALL ${main.lab}`, '\tSJMP $', '\tCSEG AT 0', '\tLJMP ?C_START');
   const vs = new Set(); for (const v of vectors) { const n = v.isr.n; if (vs.has(n)) report('error', `interrupción ${n} definida más de una vez`, { f: v.file, l: v.def.line }); vs.add(n); A.push(`\tCSEG AT ${3 + 8 * n}`, `\tLJMP ${v.lab}`); }
   const frameBytes = s => Array.from({ length: frame.get(s) }, (_, i) => `?OV+${base.get(s) + i}`);
@@ -2751,11 +3163,15 @@ function compile(cfiles, opts) {
   const farPush = s => farVars(s).flatMap(v => v.sp === 'bit' ? [`\tMOV C,${v.lab}`, '\tCLR A', '\tRLC A', '\tPUSH ACC'] : [v.sp === 'xdata' ? `\tMOV DPTR,#${v.lab}` : `\tMOV R0,#LOW(${v.lab})`, ...Array.from({ length: v.t.size }, (_, i) => [...(i ? [v.sp === 'xdata' ? '\tINC DPTR' : '\tINC R0'] : []), v.sp === 'xdata' ? '\tMOVX A,@DPTR' : '\tMOV A,@R0', '\tPUSH ACC']).flat()]);
   const farPop = (s, n) => { const l = farVars(s).reverse().flatMap(v => v.sp === 'bit' ? ['\tPOP ACC', '\tMOV C,ACC.0', `\tMOV ${v.lab},C`] : Array.from({ length: v.t.size }, (_, i) => [v.sp === 'xdata' ? `\tMOV DPTR,#${off(v.lab, v.t.size - 1 - i)}` : `\tMOV R0,#LOW(${off(v.lab, v.t.size - 1 - i)})`, '\tPOP ACC', v.sp === 'xdata' ? '\tMOVX @DPTR,A' : '\tMOV @R0,A']).flat()); return l.length && n === 1 ? ['\tMOV R7,A', ...l, '\tMOV A,R7'] : l; };
   for (const { s, out } of chunks) {
-    seg('?PR?' + s.lab, 'CODE'); if (!s.lib && !s.stat) A.push(`\t?PUB ${s.name},${s.lab}`);
+    seg('?PR?' + s.lab, 'CODE'); if (!s.lib && !s.stat || s.name === 'rtx_fin') A.push(`\t?PUB ${s.name},${s.lab}`); if (s.task !== undefined) A.push(`\t?PUB ?TAREA${s.task},${s.lab}`);
     let L = peep(out); 
     if (s.thunk) { A.push(s.lab + '?FP:'); let o = 0; for (const p of s.def.params) { for (let i = 0; i < p.t.size; i++) { if (p.sp === 'data') A.push(`\tMOV ${off(p.lab, i)},${off('?C_FA', o + i)}`); else if (p.sp === 'xdata') A.push(`\tMOV DPTR,#${off(p.lab, i)}`, `\tMOV A,${off('?C_FA', o + i)}`, '\tMOVX @DPTR,A'); else A.push(`\tMOV R0,#LOW(${off(p.lab, i)})`, `\tMOV @R0,${off('?C_FA', o + i)}`); } o += p.t.size; } A.push(`\tJMP ${s.lab}`); }
-    A.push(`\t?LN ${s.lib ? '0' : s.def.line + ',' + s.file}`, s.lab + ':');
-    let ep = ['\tRET'];
+    A.push(`\t?LN ${s.lib ? '0' : s.def.line + ',' + s.file}`, (s.def.rin ? s.lab + '?PR:' : s.lab + ':'));
+    if (s.def.rin) A.push(...s.def.rin, s.lab + ':');
+    let ep = ['\tRET']; if (!s.isr && L.every(x => typeof x === 'string')) { // salidas directas y final inalcanzable
+      const e = s.def.endLab, j = `\tJMP ${e}`; L = L.map(x => x === j ? '\tRET' : x); let k = L.length - 1; while (k >= 0 && (L[k].startsWith('\t?LN') || L[k][0] !== '\t')) k--;
+      const end = new Set(L.slice(k + 1).filter(x => x[0] !== '\t').map(x => x.slice(0, -1)));
+      if (k >= 0 && /^\t(JMP |RET$)/.test(L[k]) && !L.some(x => x[0] === '\t' && !x.startsWith('\t?LN') && x.split(/[ ,]/).some(t => end.has(t)))) { ep = []; L.length = k + 1; } }
     if (s.isr) {
       const us = s.isr.us, txt = L.map(x => typeof x === 'string' ? x : x.asm || '').join('\n'), call = /LCALL|ACALL|\bCALL\b/.test(txt), sv = [];
       const has = r => call || new RegExp(r).test(txt);
@@ -2772,9 +3188,16 @@ function compile(cfiles, opts) {
     }
     A.push(...ep);
   }
+  for (const { s } of chunks) if (!s.lib && !s.stat && opts.objNeeds && s.def.params.length && opts.objNeeds.has('_' + s.name.toUpperCase())) { // entrada con los parámetros en registros, como los pasa Keil
+    const RP = { 1: [['R7'], ['R5'], ['R3']], 2: [['R7', 'R6'], ['R5', 'R4'], ['R3', 'R2']], 3: [['R1', 'R2', 'R3'], ['R1', 'R2', 'R3'], ['R1', 'R2', 'R3']], 4: [['R7', 'R6', 'R5', 'R4']] }, L = [];
+    s.def.params.forEach((p, i) => { const r = (RP[p.t.size] || [])[i]; if (!r || p.sp === 'bit') { report('error', `un objeto importado llama a '${s.name}', pero sus parámetros no caben en registros`, { f: s.file, l: s.def.line }); return; } r.forEach((x, k) => { if (p.sp === 'data') L.push(`\tMOV ${off(p.lab, p.t.size - 1 - k)},${x}`); else if (p.sp === 'xdata') L.push(`\tMOV DPTR,#${off(p.lab, p.t.size - 1 - k)}`, `\tMOV A,${x}`, '\tMOVX @DPTR,A'); else L.push(`\tMOV R0,#LOW(${off(p.lab, p.t.size - 1 - k)})`, `\tMOV A,${x}`, '\tMOV @R0,A'); }); });
+    seg('?PR?K' + s.lab, 'CODE'); const n = s.t.ret.size || 0; A.push(`\t?PUB _${s.name},${s.lab}?K`, s.lab + '?K:', ...L, `\tLCALL ${s.lab}`, ...(s.t.ret.k === 'bit' ? ['\tMOV C,ACC.0'] : n === 1 ? ['\tMOV R7,A'] : n === 3 ? ['\tMOV A,R7', '\tMOV R1,A', '\tMOV A,R6', '\tMOV R2,A', '\tMOV A,R5', '\tMOV R3,A'] : []), '\tRET');
+  }
   seg('?PR?LIB', 'CODE'); A.push('\t?LN 0'); for (const n of RTU) A.push(...RT[n].trimEnd().split('\n'));
   A.push('\tEND');
   function peep(o) {
+    { const al = new Map(); let pend = []; for (const x of o) { if (typeof x !== 'string') { pend = []; continue; } if (x[0] !== '\t') pend.push(x.slice(0, -1)); else if (!x.startsWith('\t?LN')) { if (x.startsWith('\tJMP ')) for (const l of pend) al.set(l, x.slice(5)); pend = []; } }
+      if (al.size) o = o.map(x => { if (typeof x !== 'string' || !/^\tJ(MP|Z|NZ|C|NC|B|NB) /.test(x)) return x; const k = Math.max(x.lastIndexOf(' '), x.lastIndexOf(',')) + 1; let t = x.slice(k), n = 0; while (al.has(t) && n++ < 20) t = al.get(t); return n > 20 ? x : x.slice(0, k) + t; }); }
     const r = []; let dead = false;
     for (let i = 0; i < o.length; i++) {
       const x = o[i];
@@ -2789,7 +3212,7 @@ function compile(cfiles, opts) {
   }
   const dbg = { vars: allVars.concat([...scopeAll()]).filter(v => !v.lib && v.def && (!v.local || (v.q && base.has(v.fn)))).map(v => ({ name: v.name, fn: v.fn ? v.fn.name : null, file: v.file, t: v.t, sp: v.sp, lab: v.lab, addr: v.addr, sbit: v.sbit })), fns: gen0.map(s => ({ name: s.name, lab: s.lab, file: s.lib ? null : s.def.file, line: s.def.line })) };
   function* scopeAll() { }
-  return { frames: gen0.map(s => [s.name, base.get(s), s.def.tmpOff, s.def.tmpMax]), ok: !errors.some(e => e.sev === 'error'), errors, asm: A.join('\n'), dbg, banks, overlay: total };
+  return { rtx, frames: gen0.map(s => [s.name, base.get(s), s.def.tmpOff, s.def.tmpMax]), ok: !errors.some(e => e.sev === 'error'), errors, asm: A.join('\n'), dbg, banks, overlay: total };
 }
 g.C51 = { compile, tname, KW, HEADERS: H };
 })(globalThis);
@@ -2798,9 +3221,12 @@ g.C51 = { compile, tname, KW, HEADERS: H };
 /* Construcción del proyecto: compilar + ensamblar + enlazar */
 (function (g) {
 'use strict';
+const X = (rom, ram, xram, o) => ({ rom, ram, t2: ram > 128, ...(xram === undefined ? {} : { xram }), ...o }), S = (k, xram) => X(k * 1024, 256, xram, { stc: true });
 const DEVICES = {
-  'AT89C51 / AT89S51': { rom: 4096, ram: 128, t2: false, xram: 0 }, 'AT89C52 / AT89S52': { rom: 8192, ram: 256, t2: true, xram: 0 }, 'AT89S8253': { rom: 12288, ram: 256, t2: true, xram: 0 },
-  '8031 (ROM externa)': { rom: 65536, ram: 128, t2: false }, '8032 (ROM externa)': { rom: 65536, ram: 256, t2: true }, 'STC89C51RC': { rom: 4096, ram: 256, t2: true, stc: true, xram: 256 }, 'STC89C52RC': { rom: 8192, ram: 256, t2: true, stc: true, xram: 256 }, 'STC89C53RC': { rom: 13312, ram: 256, t2: true, stc: true, xram: 256 }, 'AT89C55WD': { rom: 20480, ram: 256, t2: true, xram: 0 }, 'P89V51RD2 (núcleo 8052)': { rom: 65536, ram: 256, t2: true, xram: 768 }
+  'STC89C51RC': S(4, 256), 'STC89C52RC': S(8, 256), 'STC89C53RC': S(13, 256), 'STC89C54RD+': S(16, 1024), 'STC89C55RD+': S(20, 1024), 'STC89C58RD+': S(32, 1024), 'STC89C516RD+': S(62, 1024), 'STC90C51RC': S(4, 256), 'STC90C52RC': S(8, 256), 'STC90C58RD+': S(32, 1024),
+  'AT89C51 / AT89S51': X(4096, 128, 0), 'AT89C52 / AT89S52': X(8192, 256, 0), 'AT89C1051U': X(1024, 64 * 2, 0), 'AT89C2051': X(2048, 128, 0), 'AT89C4051': X(4096, 128, 0), 'AT89S8253': X(12288, 256, 0), 'AT89C55WD': X(20480, 256, 0), 'AT89C51RB2': X(16384, 256, 1024), 'AT89C51RC2': X(32768, 256, 1024), 'AT89C51ED2 / RD2': X(65536, 256, 1792),
+  '8031 (ROM externa)': X(65536, 128), '8032 (ROM externa)': X(65536, 256), '8051AH / 80C51 / 87C51': X(4096, 128, 0), '8052AH / 80C52 / 87C52': X(8192, 256, 0), '80C54 / 87C54': X(16384, 256, 0), '80C58 / 87C58': X(32768, 256, 0),
+  'P89C51RB2': X(16384, 256, 256), 'P89C51RC2': X(32768, 256, 256), 'P89C51RD2': X(65536, 256, 768), 'P89V51RD2 (núcleo 8052)': X(65536, 256, 768), 'SST89E54RD2': X(16384, 256, 768), 'SST89E58RD2': X(32768, 256, 768), 'SST89E516RD2': X(65536, 256, 768), 'W78E052D': X(8192, 256, 256), 'W78E054D': X(16384, 256, 256), 'W78E058D': X(32768, 256, 256), 'W78E516D': X(65536, 256, 256)
 };
 function build(prj) {
   let r = build1(prj, 0);
@@ -2814,13 +3240,29 @@ function build1(prj, spill) { // {files:{}, device, model, define}
   const cs = names.filter(n => /\.c$/i.test(n)), as = names.filter(n => /\.(a51|asm|src|s)$/i.test(n));
   // El STARTUP.A51 de Keil se omite si hay C: el IDE genera su propio arranque
   const skipped = cs.length ? as.filter(n => /^\s*(PUBLIC\s+)?\?C_STARTUP\b/im.test(prj.files[n]) && /\?C_START\b/i.test(prj.files[n])) : []; for (const n of skipped) as.splice(as.indexOf(n), 1);
-  let errors = [], C = null; const mods = [];
-  if (!cs.length && !as.length) return { ok: false, errors: [{ file: '', line: 0, msg: 'el proyecto no tiene archivos .c, .a51 ni .asm', sev: 'error' }] };
+  let errors = [], C = null; const mods = [], objs = [], libs = [], objPub = new Set();
+  for (const n of names.filter(n => /\.(obj|lib)$/i.test(n))) try { const M = g.OMF51.fromText(prj.files[n]); (/\.lib$/i.test(n) ? libs : objs).push(...M.map(m => ({ m, n }))); } catch (e) { return { ok: false, errors: [{ file: n, line: 0, msg: e.message, sev: 'error' }] }; }
+  const wantC = cs.length > 0, isStart = m => g.OMF51.names(m).includes('?C_STARTUP'); for (let i = objs.length - 1; i >= 0; i--) if (wantC && isStart(objs[i].m)) { skipped.push(objs[i].n); objs.splice(i, 1); }
+  if (!cs.length && !as.length && !objs.length) return { ok: false, errors: [{ file: '', line: 0, msg: 'el proyecto no tiene archivos .c, .a51 ni .asm', sev: 'error' }] };
+  // de las bibliotecas solo entran los módulos que hacen falta
+  const use = [], req = new Set(), ini = [];
+  if (objs.length || libs.length) {
+    const src = [...cs, ...as].map(n => prj.files[n]).join('\n').toUpperCase(), words = new Set(src.match(/[A-Z_?][\w?]*/g) || []), have = new Set(), up = x => x.toUpperCase();
+    const add = o => { use.push(o); g.OMF51.names(o.m).forEach(x => have.add(up(x))); g.OMF51.needs(o.m).forEach(x => req.add(up(x))); }; objs.forEach(add);
+    for (let more = true; more;) { more = false; for (const o of libs) if (!use.includes(o) && !(wantC && isStart(o.m))) { const N = g.OMF51.names(o.m).map(up); if (N.some(x => !have.has(x) && (req.has(x) || src && (words.has(x) || x[0] === '_' && words.has(x.slice(1)))))) { add(o); more = true; } } }
+    const X = g.OMF51.aux([...req].filter(x => !have.has(x))); if (X.names.size) mods.push({ file: '<biblioteca>', text: X.text }); const lib = x => x === '?C_START' || /^\?C_STARTUP$/.test(x);
+    const lack = [...req].filter(x => !have.has(x) && !X.names.has(x) && !lib(x) && !words.has(x) && !words.has(x.replace(/^_/, ''))); if (lack.length) return { ok: false, errors: [{ file: '', line: 0, sev: 'error', msg: `los objetos importados necesitan símbolos que no están en el proyecto: ${lack.slice(0, 8).join(', ')}${lack.some(x => /^\?C\?/.test(x)) ? '. Los que empiezan por ?C? son de la biblioteca de Keil: importe también C51S.LIB, que está en la carpeta C51\\LIB de su instalación' : ''}` }] };
+    use.forEach((o, i) => { o.m.uid = i; }); try { for (const o of use) mods.push({ file: `<${o.n}:${o.m.name}>`, text: g.OMF51.toAsm(o.m) }); } catch (e) { return { ok: false, errors: [{ file: '', line: 0, msg: e.message, sev: 'error' }] }; }
+    for (const o of use) if (o.m.ini) ini.push(o.m); if (ini.length) mods.push({ file: '<valores iniciales>', text: g.OMF51.initMod(ini) });
+    if (!cs.length && have.has('MAIN') && !have.has('?C_STARTUP') && !as.length) mods.push({ file: '<arranque>', text: `EXTRN CODE (MAIN${ini.length ? ',?INITOBJ' : ''})\nPUBLIC ?C_START\n?STACK SEGMENT IDATA\nRSEG ?STACK\nPILA:\nCSEG AT 0\nLJMP INICIO\nARR SEGMENT CODE\nRSEG ARR\n?C_START:\nINICIO: MOV R0,#${dev.ram - 1}\nCLR A\nBORRA: MOV @R0,A\nDJNZ R0,BORRA\nMOV SP,#PILA-1\n${ini.length ? 'LCALL ?INITOBJ\n' : ''}LCALL MAIN\nSJMP $\nEND` });
+    for (const o of use) for (const p of g.OMF51.names(o.m)) objPub.add(up(p));
+  }
   if (cs.length) {
-    const pub = new Set(); for (const n of as) for (const m of prj.files[n].matchAll(/^\s*PUBLIC\s+(.+)$/gim)) m[1].replace(/;.*/, '').split(',').forEach(x => pub.add(x.trim().toUpperCase()));
-    C = g.C51.compile(cs, { files: prj.files, model: prj.model, define: prj.define, ram: dev.ram, spill, asmPublics: pub }); errors = errors.concat(C.errors);
+    const pub = new Set(objPub); for (const n of as) for (const m of prj.files[n].matchAll(/^\s*PUBLIC\s+(.+)$/gim)) m[1].replace(/;.*/, '').split(',').forEach(x => pub.add(x.trim().toUpperCase()));
+    C = g.C51.compile(cs, { mixed: as.length > 0 || use.length > 0, objNeeds: req, objInit: ini.length > 0, files: prj.files, model: prj.model, define: prj.define, ram: dev.ram, spill, asmPublics: pub }); errors = errors.concat(C.errors);
     if (!C.ok) return { ok: false, errors };
     mods.push({ file: '<C>', text: C.asm, cs: true, relax: true });
+    if (C.rtx) mods.push({ file: '<RTX>', text: g.RTX51.asm(C.rtx.n, C.rtx.tasks) });
   }
   for (const n of as) mods.push({ file: n, text: prj.files[n] });
   const R = g.ASM51.assemble(mods, { files: prj.files, ram: dev.ram, rom: dev.rom, banks: C ? C.banks : 1 });
@@ -2833,7 +3275,7 @@ function build1(prj, spill) { // {files:{}, device, model, define}
     for (const v of C.dbg.vars) { let a = v.addr; if (a === undefined) { if (typeof v.lab === 'object') { const b = R.symOf(0, v.lab.s.lab); if (b === undefined) continue; a = (b + v.lab.off - 0x20) * 8 + v.lab.b; } else a = v.sbit ? +v.lab : R.symOf(0, v.lab); } if (a !== undefined) res.vars.push({ ...v, addr: a }); }
     for (const f of C.dbg.fns) { const a = R.symOf(0, f.lab); if (a !== undefined) res.fns.push({ ...f, addr: a }); }
   }
-  for (const s of R.syms) if (s.mod !== '<C>') { if (s.type === 'code') res.fns.push({ name: s.name, addr: s.v, file: s.mod, asm: true }); else if (/^(data|idata|xdata|bit)$/.test(s.type)) res.vars.push({ name: s.name, addr: s.v, sp: s.type, t: { k: s.type === 'bit' ? 'bit' : 'int', size: 1, u: true }, file: s.mod, asm: true }); }
+  for (const s of R.syms) if (s.mod[0] !== '<') { if (s.type === 'code') res.fns.push({ name: s.name, addr: s.v, file: s.mod, asm: true }); else if (/^(data|idata|xdata|bit)$/.test(s.type)) res.vars.push({ name: s.name, addr: s.v, sp: s.type, t: { k: s.type === 'bit' ? 'bit' : 'int', size: 1, u: true }, file: s.mod, asm: true }); }
   res.fns.sort((a, b) => a.addr - b.addr);
   res.lines = new Map(); res.addrs = new Map(); // dirección -> línea, archivo:línea -> direcciones
   let prev = null; for (const l of R.lineMap.slice().sort((a, b) => a.a - b.a)) { const k = l.file + ':' + l.line; res.lines.set(l.a, l); if (k !== prev) { l.stmt = true; if (!res.addrs.has(k)) res.addrs.set(k, []); res.addrs.get(k).push(l.a); } prev = k; }
@@ -2867,7 +3309,7 @@ g.BUILD51 = { build, DEVICES, mapFile, sizes, cList };
    implementado a partir de la documentación del proyecto stcgal (licencia MIT). */
 (function (g) {
 'use strict';
-const MODELS = { 0xF001: ['STC89C51RC', 4096], 0xF002: ['STC89C52RC', 8192], 0xF004: ['STC89C53RC', 13312], 0xF022: ['STC90C52RC', 8192] };
+const K = 1024, MODELS = { 0xF001: ['STC89C51RC', 4 * K], 0xF002: ['STC89C52RC', 8 * K], 0xF004: ['STC89C53RC', 13 * K], 0xF104: ['STC89C54RD+', 16 * K], 0xF105: ['STC89C55RD+', 20 * K], 0xF108: ['STC89C58RD+', 32 * K], 0xF110: ['STC89C516RD+', 62 * K], 0xF021: ['STC90C51RC', 4 * K], 0xF022: ['STC90C52RC', 8 * K], 0xF124: ['STC90C54RD+', 16 * K], 0xF128: ['STC90C58RD+', 32 * K] };
 // opción: [bit del registro, true si está activa con el bit a 0]
 const OPTS = { six: [1, true], eeErase: [8, true], ale: [32, false], xram: [64, false], wdt: [128, true] };
 const optsOf = m => { const o = {}; for (const k in OPTS) o[k] = !!(m & OPTS[k][0]) !== OPTS[k][1]; return o; };
@@ -2905,7 +3347,7 @@ class Stc89 {
   }
   // identifica el chip y ajusta la velocidad; deja al cargador listo para recibir órdenes
   async connect(check) {
-    const ui = this.ui; ui.status('Esperando al microcontrolador: apague la placa, espere un segundo y vuelva a encenderla'); const s = this.s = await this.sync();
+    const ui = this.ui; ui.status(ui.hot ? 'Orden de salto enviada, esperando al cargador. Si no contesta en unos segundos, apague y encienda la placa' : 'Esperando al microcontrolador: apague la placa, espere un segundo y vuelva a encenderla'); const s = this.s = await this.sync();
     let f = 0; for (let i = 0; i < 8; i++) f += s[1 + 2 * i] << 8 | s[2 + 2 * i]; f /= 8;
     const six = !(s[19] & 1), clk = this.baud * f * (six ? 6 : 12) / 7, magic = s[20] << 8 | s[21], m = MODELS[magic];
     const info = { model: m ? m[0] : 'desconocido', magic, clock: clk, bsl: `${s[17] >> 4}.${s[17] & 15}${String.fromCharCode(s[18])}`, six, msr: s[19], rom: m ? m[1] : 0 };
@@ -2955,7 +3397,7 @@ class WebSerial { // transporte sobre la API Web Serial de Chrome/Edge
   sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
   async close() { try { await this.r.cancel(); } catch (e) { } try { this.r.releaseLock(); } catch (e) { } try { this.w.releaseLock(); } catch (e) { } try { await this.port.close(); } catch (e) { } }
 }
-g.STC51 = { OPTS, optsOf, Stc89, WebSerial, frame, sum, MODELS };
+g.STC51 = { ORDER: '@STCISP#', OPTS, optsOf, Stc89, WebSerial, frame, sum, MODELS };
 })(globalThis);
 </script>
 <script>
@@ -2966,7 +3408,7 @@ const ent = s => s.replace(/&(lt|gt|amp|quot|apos|#\d+);/g, (m, k) => ({ lt: '<'
 const tag = (x, n) => { const m = new RegExp(`<${n}>([^]*?)</${n}>`).exec(x || ''); return m ? ent(m[1].trim()) : ''; };
 const raw = (x, n) => { const m = new RegExp(`<${n}>([^]*?)</${n}>`).exec(x || ''); return m ? m[1] : ''; };
 const all = (x, n) => [...x.matchAll(new RegExp(`<${n}>([^]*?)</${n}>`, 'g'))].map(m => m[1]);
-const isPrj = n => /\.(uvproj|uv2)$/i.test(n), WANT = /\.(c|h|a51|asm|inc|src|s|uvproj|uv2|uvopt)$/i;
+const isPrj = n => /\.(uvproj|uv2)$/i.test(n), WANT = /\.(c|h|a51|asm|inc|src|s|uvproj|uv2|uvopt|obj|lib)$/i;
 const dirOf = p => p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '', baseOf = p => p.slice(p.lastIndexOf('/') + 1);
 function join(dir, p) { // une rutas de Windows; null si sale de la carpeta abierta o es absoluta
   p = p.replace(/\\/g, '/'); if (/^([a-z]:|\/)/i.test(p)) return null;
@@ -3007,8 +3449,8 @@ function load(files, prj, loose) { // loose: archivos sueltos sin su ruta, se bu
   const scan = p => { for (const m of files[p].matchAll(/^[ \t]*[#$][ \t]*include[ \t]*[<"(]([^>")]+)[>")]/gim)) { for (const d of [dirOf(p), dir, ...incs]) { const f = find(join(d, m[1])) || (loose ? find(baseOf(m[1].replace(/\\/g, '/'))) : undefined); if (f) { add(f); break; } } } };
   for (const f of k.files) {
     if (f.off) { notes.push({ t: `${f.name}: está excluido de la compilación en Keil y no se ha abierto` }); continue; }
-    if (!/\.(c|h|a51|asm|inc|src|s|txt)$/i.test(f.name)) { notes.push({ bad: /\.(lib|obj)$/i.test(f.name), t: `${f.name}: tipo de archivo no admitido` }); continue; }
-    const p = find(join(dir, f.path)) || (loose ? find(baseOf(f.path.replace(/\\/g, '/'))) : undefined); if (!p) { if (!/^startup\.a51$/i.test(f.name)) missing.push(f.path); continue; } add(p); if (/\.(c|a51|asm|src|s)$/i.test(p) && !/^startup\.a51$/i.test(baseOf(p))) nsrc++;
+    if (!/\.(c|h|a51|asm|inc|src|s|txt|obj|lib)$/i.test(f.name)) { notes.push({ bad: 1, t: `${f.name}: tipo de archivo no admitido` }); continue; }
+    const p = find(join(dir, f.path)) || (loose ? find(baseOf(f.path.replace(/\\/g, '/'))) : undefined); if (!p) { if (!/^startup\.a51$/i.test(f.name)) missing.push(f.path); continue; } add(p); if (/\.(c|a51|asm|src|s|obj)$/i.test(p) && !/^startup\.a51$/i.test(baseOf(p))) nsrc++;
   }
   if (missing.length) notes.push({ bad: 1, t: `no se encuentran en la carpeta: ${missing.join(', ')}` });
   if (!nsrc) notes.push({ bad: 1, t: 'el proyecto de Keil no tiene ningún archivo de código fuente disponible' });
@@ -3042,7 +3484,9 @@ function wiring(files) {
   const fp = Object.keys(free).sort((x, y) => free[y] - free[x])[0]; if (b.lcd) used.add(en[0]); if (b.seg) used.add(b.seg.digPort);
   if (fp !== undefined) b.leds = { on: true, port: +fp }; else if (used.size) b.leds = used.has(1) ? { on: false } : { on: true, port: 1 }; return b;
 }
-g.KEIL51 = { parse, projects, load, decode, wiring, spanish, isPrj, WANT };
+// texto de un archivo; los objetos y bibliotecas se guardan codificados
+const read = (n, buf) => /\.(obj|lib)$/i.test(n) ? g.OMF51.toText(baseOf(n), new Uint8Array(buf)) : decode(buf);
+g.KEIL51 = { read, parse, projects, load, decode, wiring, spanish, isPrj, WANT };
 })(globalThis);
 </script>
 <script>
@@ -3267,6 +3711,126 @@ function uvproj(P, name) {
   return KT.replace(/\{\{(\w+)\}\}/g, (_, k) => V[k]).replace(/\r?\n/g, '\r\n');
 }
 g.UTIL2 = { edges, uart, i2c, spi, phrase, changes, diff, toAsm, cmpHex, uvproj };
+})(globalThis);
+</script>
+<script>
+/* Conversión de imágenes a bytes, melodías RTTTL y rutina de salto al cargador (sin interfaz, para poder probarlo) */
+(function (g) {
+'use strict';
+// p: puntos 0/1 por filas. o: {col: por columnas, page: columnas de 8 en 8 (OLED), msb: primer punto en el bit 7, inv}
+function pack(p, w, h, o) {
+  const at = (x, y) => (x < w && y < h ? p[y * w + x] ? 1 : 0 : 0) ^ (o.inv && x < w && y < h ? 1 : 0), out = [], byte = f => { let v = 0; for (let i = 0; i < 8; i++) if (f(i)) v |= o.msb ? 128 >> i : 1 << i; out.push(v); };
+  if (o.page) for (let y = 0; y < h; y += 8) for (let x = 0; x < w; x++) byte(i => at(x, y + i));
+  else if (o.col) for (let x = 0; x < w; x++) for (let y = 0; y < h; y += 8) byte(i => at(x, y + i));
+  else for (let y = 0; y < h; y++) for (let x = 0; x < w; x += 8) byte(i => at(x + i, y));
+  return out;
+}
+const table = (name, a, asm, note) => { const h = x => asm ? g.ASM51.hxa(x, 2) : '0x' + g.ASM51.hx(x, 2), r = []; for (let i = 0; i < a.length; i += 12) r.push(a.slice(i, i + 12).map(h).join(', ')); return asm ? `; ${note}\n${name}:\n${r.map(l => '        DB      ' + l).join('\n')}\n` : `/* ${note} */\nunsigned char code ${name}[${a.length}] = {\n${r.map(l => '    ' + l).join(',\n')}\n};\n`; };
+const SEMI = { c: 0, d: 2, e: 4, f: 5, g: 7, a: 9, b: 11, h: 11 }, ES = { do: 'c', re: 'd', mi: 'e', fa: 'f', sol: 'g', la: 'a', si: 'b' };
+function rtttl(t) { // devuelve [{hz, ms}]; hz = 0 es silencio
+  const s = t.trim().split(':'); if (s.length !== 3) throw new Error('El formato es nombre:d=4,o=5,b=120:notas'); const d = { d: 4, o: 6, b: 63 };
+  for (const x of s[1].split(',')) { if (!x.trim()) continue; const m = /^\s*([dob])\s*=\s*(\d+)\s*$/i.exec(x); if (!m || !+m[2]) throw new Error(`Ajuste no válido: ${x.trim()}`); d[m[1].toLowerCase()] = +m[2]; }
+  const out = []; for (const x of s[2].split(',')) { const q = x.trim().toLowerCase(); if (!q) continue; const m = /^(\d+)?(sol|do|re|mi|fa|la|si|[a-hp])(#)?(\.)?(\d)?(\.)?$/.exec(q); if (!m) throw new Error(`Nota no válida: ${x.trim()}`); const n = ES[m[2]] || m[2], len = +(m[1] || d.d), oc = m[5] === undefined ? d.o : +m[5]; if (!len || len > 64) throw new Error(`Duración no válida: ${x.trim()}`);
+    out.push({ hz: n === 'p' ? 0 : 440 * 2 ** ((SEMI[n] + (m[3] ? 1 : 0) - 9) / 12 + oc - 4), ms: 240000 / d.b / len * (m[4] || m[6] ? 1.5 : 1) }); }
+  if (!out.length) throw new Error('La melodía no tiene notas'); return { name: s[0].trim() || 'Melodía', notes: out };
+}
+function tune(m, fosc, pin) { // programa completo: Timer 0 genera el tono y Timer 1 mide las duraciones
+  const rl = n => n.hz ? Math.max(0, Math.min(65535, Math.round(65536 - fosc / 12 / n.hz / 2))) : 0, tick = Math.max(10, Math.ceil(Math.max(...m.notes.map(n => n.ms)) / 250)), du = n => Math.max(1, Math.round(n.ms / tick) - 1), rt = 65536 - Math.round(fosc / 12000 * tick), R = []; if (rt < 0) throw new Error('Hay notas demasiado largas: use un ritmo (b) más rápido');
+  for (let i = 0; i < m.notes.length; i += 5) R.push('    ' + m.notes.slice(i, i + 5).map(n => `{ 0x${g.ASM51.hx(rl(n), 4)}, ${du(n)} }`).join(', '));
+  return `/* ${m.name.replace(/\*\//g, '')}: ${m.notes.length} notas. Cristal de ${(fosc / 1e6).toLocaleString('es', { maximumFractionDigits: 4 })} MHz, zumbador en ${pin} */
+#include <reg52.h>
+
+sbit ZUMBADOR = ${pin.replace('.', '^')};
+
+struct nota { unsigned int recarga; unsigned char duracion; };   /* recarga 0 = silencio */
+struct nota code cancion[${m.notes.length}] = {
+${R.join(',\n')}
+};
+unsigned char alto, bajo;
+
+void tono(void) interrupt 1                  /* medio periodo de la nota */
+{
+    TH0 = alto; TL0 = bajo;
+    ZUMBADOR = !ZUMBADOR;
+}
+
+void espera(unsigned char n)                 /* n pasos de ${tick} ms */
+{
+    while (n--) {
+        TR1 = 0; TH1 = 0x${g.ASM51.hx(rt >> 8, 2)}; TL1 = 0x${g.ASM51.hx(rt & 255, 2)}; TF1 = 0; TR1 = 1;
+        while (!TF1) ;
+    }
+}
+
+void main(void)
+{
+    unsigned char i;
+    TMOD = 0x11; ET0 = 1; EA = 1;
+    while (1) {
+        for (i = 0; i < ${m.notes.length}; i++) {
+            if (cancion[i].recarga) {
+                alto = cancion[i].recarga >> 8; bajo = cancion[i].recarga;
+                TH0 = alto; TL0 = bajo; TR0 = 1;
+            }
+            espera(cancion[i].duracion);
+            TR0 = 0; ZUMBADOR = 1;           /* pausa breve para separar notas iguales */
+            espera(1);
+        }
+        espera(100);
+    }
+}
+`;
+}
+const TUNES = { // melodías de dominio público
+  'Himno a la alegría': 'Himno a la alegria:d=4,o=5,b=140:e,e,f,g,g,f,e,d,c,c,d,e,e.,8d,2d,e,e,f,g,g,f,e,d,c,c,d,e,d.,8c,2c', 'Cumpleaños feliz': 'Cumpleanos feliz:d=4,o=5,b=125:8g.,16g,a,g,c6,2b,8g.,16g,a,g,d6,2c6,8g.,16g,g6,e6,c6,b,a,8f6.,16f6,e6,c6,d6,2c6',
+  'Para Elisa': 'Para Elisa:d=8,o=5,b=125:e6,d#6,e6,d#6,e6,b,d6,c6,4a,p,c,e,a,4b,p,e,g#,b,4c6,p,e,e6,d#6,e6,d#6,e6,b,d6,c6,4a,p,c,e,a,4b,p,e,c6,b,2a', 'Escala': 'Escala:d=4,o=5,b=160:do,re,mi,fa,sol,la,si,2do6'
+};
+function hot(fosc, baud, t2) { // rutina de salto por orden serie
+  const n = Math.round(fosc / 32 / baud), n1 = Math.round(fosc / 384 / baud), real = t2 ? fosc / 32 / n : fosc / 384 / n1, e = Math.abs(real - baud) / baud; if (e > .03 || n1 < 1 && !t2 || n1 > 256) throw new Error(`Con ese cristal no se consiguen ${baud} baudios${t2 ? '' : ' con el Timer 1; pruebe con el Timer 2'}`);
+  return `/* Grabación sin apagar la placa (STC89C5xRC). Al recibir la orden "@STCISP#"
+   por el puerto serie, el chip salta a su cargador interno. No cambie P3.0 ni P3.1.
+   Llame a salto_ini() al empezar main(). Si su programa ya usa el puerto serie, quite
+   salto_ini() y la interrupción, y llame a salto_mira(c) con cada byte que reciba. */
+sfr SALTO_ISP = 0xE7;                        /* registro ISP_CONTR */
+unsigned char code salto_orden[] = "@STCISP#";
+unsigned char salto_n = 0;
+
+void salto_mira(unsigned char c)
+{
+    unsigned int i; unsigned char j;
+    if (c != salto_orden[salto_n]) salto_n = (c == '@');
+    else if (++salto_n == 8) {
+        EA = 0; P3 |= 0x03;
+        for (j = 0; j < 10; j++)             /* algo menos de un segundo: da tiempo al ordenador */
+            for (i = 0; i < ${Math.round(fosc / 12 / 1000 / 8.15 * 80)}; i++) ;
+        SALTO_ISP = 0x60;                    /* reinicio con arranque en el cargador */
+    }
+}
+
+void salto_serie(void) interrupt 4
+{
+    if (RI) { RI = 0; salto_mira(SBUF); }
+}
+
+void salto_ini(void)                         /* ${baud} baudios con el Timer ${t2 ? 2 : 1} */
+{
+    SCON = 0x50;
+${t2 ? `    RCAP2H = 0x${g.ASM51.hx(65536 - n >> 8, 2)}; RCAP2L = 0x${g.ASM51.hx(65536 - n & 255, 2)}; T2CON = 0x34;` : `    TMOD = (TMOD & 0x0F) | 0x20; TH1 = TL1 = 0x${g.ASM51.hx(256 - n1, 2)}; TR1 = 1;`}
+    ES = 1; EA = 1;
+}
+`;
+}
+const hotKey = () => `/* Grabación sin apagar la placa (STC89C5xRC) con el botón de reset. Llame a
+   salto_boton() en la primera línea de main(). No ocupa temporizadores ni el puerto serie. */
+sfr SALTO_ISP = 0xE7;                        /* registro ISP_CONTR */
+
+void salto_boton(void)
+{
+    if (PCON & 0x10) PCON &= 0xEF;           /* viene del encendido o del cargador: sigue el programa */
+    else { PCON |= 0x10; SALTO_ISP = 0x60; } /* se ha pulsado reset: salta al cargador */
+}
+`;
+g.UTIL3 = { pack, table, rtttl, tune, TUNES, hot, hotKey };
 })(globalThis);
 </script>
 <script>
@@ -4730,6 +5294,967 @@ INICIO: MOV     TMOD,#01H
 })(globalThis);
 </script>
 <script>
+/* Proyectos completos: programas que reúnen varias técnicas */
+(function (g) {
+'use strict';
+const add = (cat, name, src, board, file) => g.EJEMPLOS.push({ name, cat, files: { [file || 'main.c']: src }, board: board || {} });
+const off = { leds: { on: false }, buttons: { on: false } }, mine = o => ({ ...JSON.parse(JSON.stringify(g.SIM51.MI_PLACA)), ...o }), P = 'Proyectos', C = 'Componentes', M = 'Mi placa';
+const LCDP = { lcd: { on: true, port: 0, rs: 'P2.0', rw: 'P2.1', en: 'P2.2' } };
+const MS = `void retardo_ms(unsigned int ms)
+{
+    unsigned int i, j;
+    for (i = 0; i < ms; i++)
+        for (j = 0; j < 113; j++) ;
+}
+`, LCD = `sbit RS = P2^0;
+sbit RW = P2^1;
+sbit EN = P2^2;
+
+void lcd(unsigned char b, bit dato)     /* dato = 0 orden, dato = 1 carácter */
+{
+    unsigned char i;
+    RS = dato; RW = 0; P0 = b; EN = 1; EN = 0;
+    if (b < 4 && !dato) retardo_ms(2);
+    else for (i = 0; i < 20; i++) ;
+}
+void lcd_ini(void)
+{
+    retardo_ms(20);
+    lcd(0x38, 0); lcd(0x0C, 0); lcd(0x06, 0); lcd(0x01, 0);
+}
+void lcd_pon(unsigned char fila, unsigned char col, char *s)
+{
+    lcd((fila ? 0xC0 : 0x80) + col, 0);
+    while (*s) lcd(*s++, 1);
+}
+`, KEY = `/* Teclado 4x4 en P1: filas en P1.0-P1.3 y columnas en P1.4-P1.7 */
+char code teclas[] = "123A456B789C*0#D";
+char tecla(void)                        /* espera una tecla y a que se suelte */
+{
+    unsigned char f, c, v;
+    while (1)
+        for (f = 0; f < 4; f++) {
+            P1 = ~(1 << f);
+            v = (unsigned char)~P1 >> 4;
+            if (!v) continue;
+            retardo_ms(15);
+            if ((unsigned char)~P1 >> 4 != v) continue;
+            for (c = 0; !(v & 1); c++) v >>= 1;
+            while ((P1 & 0xF0) != 0xF0) ;
+            retardo_ms(15);
+            return teclas[f * 4 + c];
+        }
+}
+`, DIG = `unsigned char code cifra[10] = { 0x03, 0x9F, 0x25, 0x0D, 0x99, 0x49, 0x41, 0x1F, 0x01, 0x09 };
+`, SER = `void serie_ini(void)                    /* 9600 baudios con 11,0592 MHz */
+{
+    SCON = 0x52; TMOD |= 0x20; TH1 = 0xFD; TR1 = 1;
+}
+`;
+add(M, 'Tres tareas a la vez (multitarea)', `/* Tres trabajos independientes con el sistema multitarea, compatible con RTX51 Tiny de Keil.
+   Cada tarea es un bucle propio que cede el paso con os_wait: no hay función main.
+   Los displays muestran un número, los LED se desplazan y UP y DOWN cambian el número. */
+#define INT_CLOCK 2765                         /* un tic: 3 ms con 11,0592 MHz */
+#include <reg52.h>
+#include <rtx51tny.h>
+
+#define DISPLAYS 1
+#define LUCES    2
+#define TECLAS   3
+
+${DIG}sbit UP   = P3^2;
+sbit DOWN = P3^3;
+
+unsigned int numero = 0;
+unsigned char digito[4];
+
+void separa(void)                              /* pasa el número a cuatro cifras */
+{
+    unsigned char i;
+    unsigned int n = numero;
+    for (i = 0; i < 4; i++) { digito[i] = n % 10; n /= 10; }
+}
+
+void inicio(void) _task_ 0                     /* siempre empieza la tarea 0 */
+{
+    separa();
+    os_create_task(DISPLAYS);
+    os_create_task(LUCES);
+    os_create_task(TECLAS);
+    os_delete_task(0);                         /* ya no hace falta */
+}
+
+void displays(void) _task_ DISPLAYS
+{
+    unsigned char pos = 0;
+    while (1) {
+        P3 |= 0xF0;                            /* apaga antes de cambiar */
+        P1 = cifra[digito[pos]];
+        P3 &= ~(0x10 << pos);
+        pos = (pos + 1) & 3;
+        os_wait2(K_TMO, 1);                    /* 3 ms por display */
+    }
+}
+
+void luces(void) _task_ LUCES
+{
+    unsigned char led = 0;
+    while (1) {
+        P2 = ~(1 << led);
+        led = (led + 1) & 7;
+        if (os_wait2(K_SIG | K_TMO, 100) == SIG_EVENT)
+            led = 0;                           /* otra tarea ha enviado una señal */
+    }
+}
+
+void pulsadores(void) _task_ TECLAS
+{
+    while (1) {
+        os_wait2(K_TMO, 7);                    /* cada 21 ms: filtra los rebotes */
+        if (UP && DOWN) continue;
+        if (!UP) { if (++numero > 9999) numero = 0; }
+        else if (numero) numero--;
+        separa();
+        os_send_signal(LUCES);                 /* las luces vuelven a empezar */
+        while (!UP || !DOWN) os_wait2(K_TMO, 7);
+    }
+}
+`, mine());
+add(M, 'Clic, doble clic y pulsación larga', `/* Un solo pulsador (UP, P3.2) con tres funciones, sin detener el programa.
+   Un clic avanza el LED, dos lo retroceden y una pulsación larga los apaga o enciende todos.
+   El Timer 0 lee el pulsador cada 10 ms y una máquina de estados decide qué ha pasado. */
+#include <reg52.h>
+
+sbit UP = P3^2;
+
+#define CLIC   1
+#define DOBLE  2
+#define LARGA  3
+
+volatile unsigned char suceso = 0;
+
+void cada_10ms(void) interrupt 1
+{
+    static unsigned char estado = 0, t = 0;
+    static bit antes = 1, ahora = 1;
+    bit lectura = UP;
+
+    TH0 = 0xDC; TL0 = 0x00;                    /* 9216 ciclos = 10 ms */
+    if (lectura == antes) ahora = lectura;     /* dos lecturas iguales: sin rebotes */
+    antes = lectura;
+    t++;
+    switch (estado) {
+    case 0:                                    /* en reposo */
+        if (!ahora) { estado = 1; t = 0; }
+        break;
+    case 1:                                    /* pulsado por primera vez */
+        if (ahora) { estado = 2; t = 0; }
+        else if (t >= 80) { suceso = LARGA; estado = 4; }
+        break;
+    case 2:                                    /* suelto: ¿llega un segundo clic? */
+        if (!ahora) { suceso = DOBLE; estado = 4; }
+        else if (t >= 25) { suceso = CLIC; estado = 0; }
+        break;
+    case 4:                                    /* ya atendido: espera a que se suelte */
+        if (ahora) estado = 0;
+        break;
+    }
+}
+
+void main(void)
+{
+    unsigned char led = 0, s;
+    bit todos = 0;
+
+    TMOD = 0x01; TH0 = 0xDC; TL0 = 0x00;
+    ET0 = 1; EA = 1; TR0 = 1;
+    while (1) {
+        EA = 0; s = suceso; suceso = 0; EA = 1;     /* lo recoge sin que cambie a mitad */
+        switch (s) {
+        case CLIC:  led = (led + 1) & 7; break;
+        case DOBLE: led = (led - 1) & 7; break;
+        case LARGA: todos = !todos; break;
+        }
+        P2 = todos ? 0x00 : ~(1 << led);
+    }
+}
+`, mine());
+add(M, 'Cronómetro con displays', `/* Cronómetro de 00.00 a 99.99 segundos en los cuatro displays.
+   UP (P3.2) arranca y para. DOWN (P3.3) lo pone a cero cuando está parado.
+   El Timer 2 se recarga solo cada 2 ms: cambia de display y cada cinco veces suma una centésima. */
+#include <reg52.h>
+
+${DIG}sbit UP   = P3^2;
+sbit DOWN = P3^3;
+
+unsigned char digito[4];                       /* de centésimas a decenas de segundo */
+bit marcha = 0;
+
+void reloj(void) interrupt 5
+{
+    static unsigned char pos = 0, n = 0;
+    unsigned char i;
+
+    TF2 = 0;                                   /* este aviso no se borra solo */
+    P3 |= 0xF0;                                /* apaga los displays antes de cambiar */
+    P1 = cifra[digito[pos]];
+    if (pos == 2) P1 &= 0xFE;                  /* punto decimal tras los segundos */
+    P3 &= ~(0x10 << pos);
+    pos = (pos + 1) & 3;
+
+    if (marcha && ++n == 5) {
+        n = 0;
+        for (i = 0; i < 4; i++) {
+            if (++digito[i] < 10) break;
+            digito[i] = 0;
+        }
+    }
+}
+
+void espera(void)                              /* filtra los rebotes, unos 20 ms */
+{
+    unsigned int i;
+    for (i = 0; i < 2300; i++) ;
+}
+
+void main(void)
+{
+    RCAP2H = TH2 = 0xF8; RCAP2L = TL2 = 0xCD;  /* 1843 ciclos = 2 ms */
+    ET2 = 1; EA = 1; TR2 = 1;
+    while (1) {
+        P2 = marcha ? 0xFE : 0xFF;
+        if (!UP) {
+            marcha = !marcha;
+            espera(); while (!UP) ; espera();
+        }
+        if (!DOWN && !marcha) {
+            EA = 0;
+            digito[0] = digito[1] = digito[2] = digito[3] = 0;
+            EA = 1;
+            espera(); while (!DOWN) ; espera();
+        }
+    }
+}
+`, mine());
+add(M, 'Respiración de los LED (PWM)', `/* Los ocho LED de P2 suben y bajan de brillo suavemente.
+   El Timer 0 (modo 2, 100 us) divide cada periodo de 6,4 ms en 64 pasos.
+   La tabla corrige el brillo: el ojo no lo percibe de forma lineal. */
+#include <reg52.h>
+
+unsigned char code brillo[16] = { 0, 1, 1, 2, 3, 4, 6, 8, 11, 15, 20, 26, 33, 42, 52, 64 };
+unsigned char nivel = 0;
+unsigned char pasos = 0;                       /* periodos de PWM transcurridos */
+
+void pwm(void) interrupt 1
+{
+    static unsigned char n = 0;
+    if (n == 0 && nivel) P2 = 0x00;
+    if (n == nivel) P2 = 0xFF;
+    if (++n == 64) { n = 0; pasos++; }
+}
+
+void main(void)
+{
+    unsigned char i = 0;
+    bit baja = 0;
+
+    TMOD = 0x02; TH0 = TL0 = 256 - 92;
+    ET0 = 1; EA = 1; TR0 = 1;
+    while (1) {
+        if (pasos < 12) continue;              /* unos 77 ms por nivel */
+        pasos = 0;
+        if (baja) { if (--i == 0) baja = 0; }
+        else if (++i == 15) baja = 1;
+        nivel = brillo[i];
+    }
+}
+`, mine());
+add(M, 'Efectos de luces con modos', `/* Cinco efectos en los LED de P2. UP cambia de efecto y DOWN de velocidad.
+   El número de efecto aparece en el display de las unidades. */
+#include <reg52.h>
+
+${DIG}sbit UP   = P3^2;
+sbit DOWN = P3^3;
+
+unsigned char code efecto[5][8] = {            /* 1 = LED encendido */
+    { 0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80 },   /* punto que avanza */
+    { 0x18, 0x24, 0x42, 0x81, 0x81, 0x42, 0x24, 0x18 },   /* del centro a los lados */
+    { 0x01, 0x03, 0x07, 0x0F, 0x1F, 0x3F, 0x7F, 0xFF },   /* barra que crece */
+    { 0xAA, 0x55, 0xAA, 0x55, 0xAA, 0x55, 0xAA, 0x55 },   /* alternos */
+    { 0xF0, 0xF0, 0x00, 0xF0, 0x0F, 0x0F, 0x00, 0x0F }    /* sirena */
+};
+unsigned char code velocidad[3] = { 20, 10, 5 };          /* pasos de 10 ms */
+
+void paso_10ms(void)
+{
+    TH0 = 0xDC; TL0 = 0x00; TF0 = 0; TR0 = 1;
+    while (!TF0) ;
+}
+
+void main(void)
+{
+    unsigned char modo = 0, paso = 0, vel = 0, t = 0;
+    bit up0 = 1, down0 = 1;
+
+    TMOD = 0x01;
+    P3 = 0xEF;                                 /* solo el display de las unidades */
+    while (1) {
+        P1 = cifra[modo + 1];
+        P2 = ~efecto[modo][paso];
+        paso_10ms();
+        if (++t >= velocidad[vel]) { t = 0; paso = (paso + 1) & 7; }
+        if (up0 && !UP) { if (++modo == 5) modo = 0; paso = 0; }     /* flanco de bajada */
+        if (down0 && !DOWN) { if (++vel == 3) vel = 0; }
+        up0 = UP; down0 = DOWN;                /* leer cada 10 ms ya filtra los rebotes */
+    }
+}
+`, mine());
+add(P, 'Planificador de tareas', `/* Varias tareas a la vez sin sistema operativo.
+   El Timer 0 cuenta milisegundos; cada tarea se ejecuta cuando vence su periodo.
+   Ninguna tarea espera: hace su trabajo y vuelve enseguida. */
+#include <reg52.h>
+#include <stdio.h>
+
+sbit LED1 = P1^0;
+sbit LED2 = P1^1;
+sbit LED3 = P1^2;
+
+struct tarea {
+    void (code *f)(void);                      /* función que se ejecuta */
+    unsigned int periodo;                      /* en milisegundos */
+    unsigned int falta;
+};
+
+unsigned int segundos = 0;
+
+void parpadeo_rapido(void) { LED1 = !LED1; }
+void parpadeo_lento(void)  { LED2 = !LED2; }
+void informe(void)
+{
+    LED3 = !LED3;
+    printf("Llevo %u segundos\\n", ++segundos);
+}
+
+struct tarea tareas[3] = {
+    { parpadeo_rapido, 100, 100 },
+    { parpadeo_lento,  500, 500 },
+    { informe,        1000, 1000 }
+};
+volatile unsigned char pendientes = 0;         /* milisegundos sin atender */
+
+void un_ms(void) interrupt 1
+{
+    TH0 = 0xFC; TL0 = 0x6E;
+    pendientes++;
+}
+
+void main(void)
+{
+    unsigned char i;
+
+    SCON = 0x52; TMOD = 0x21; TH1 = 0xFD; TR1 = 1;         /* 9600 baudios */
+    TH0 = 0xFC; TL0 = 0x6E; ET0 = 1; EA = 1; TR0 = 1;
+    while (1) {
+        if (!pendientes) continue;
+        EA = 0; pendientes--; EA = 1;
+        for (i = 0; i < 3; i++)
+            if (--tareas[i].falta == 0) {
+                tareas[i].falta = tareas[i].periodo;
+                tareas[i].f();
+            }
+    }
+}
+`);
+add(P, 'Cerradura con clave', `/* Cerradura electrónica: teclado 4x4, LCD y clave guardada en una EEPROM 24C02.
+   Escriba cuatro cifras y pulse #. Con * se borra lo escrito.
+   Con la puerta abierta, A cambia la clave y cualquier otra tecla cierra.
+   Clave inicial: 1234. Al tercer fallo se bloquea 5 segundos. */
+#include <reg52.h>
+
+${MS}
+${LCD}
+${KEY}
+sbit SCL = P3^6;
+sbit SDA = P3^7;
+sbit RELE = P3^5;                       /* cerrojo, activo en bajo */
+
+void i2c_inicio(void) { SDA = 1; SCL = 1; SDA = 0; SCL = 0; }
+void i2c_parada(void) { SDA = 0; SCL = 1; SDA = 1; }
+void i2c_escribe(unsigned char b)
+{
+    unsigned char i;
+    for (i = 0; i < 8; i++) { SDA = (b & 0x80) != 0; SCL = 1; SCL = 0; b <<= 1; }
+    SDA = 1; SCL = 1; SCL = 0;
+}
+unsigned char i2c_lee(void)
+{
+    unsigned char i, b = 0;
+    SDA = 1;
+    for (i = 0; i < 8; i++) { SCL = 1; b = (b << 1) | SDA; SCL = 0; }
+    SCL = 1; SCL = 0;                   /* sin reconocimiento: es el último byte */
+    return b;
+}
+void ee_guarda(unsigned char dir, unsigned char v)
+{
+    i2c_inicio(); i2c_escribe(0xA0); i2c_escribe(dir); i2c_escribe(v); i2c_parada();
+    retardo_ms(6);                      /* tiempo que tarda en grabarse */
+}
+unsigned char ee_lee(unsigned char dir)
+{
+    unsigned char v;
+    i2c_inicio(); i2c_escribe(0xA0); i2c_escribe(dir);
+    i2c_inicio(); i2c_escribe(0xA1); v = i2c_lee(); i2c_parada();
+    return v;
+}
+
+char clave[4], escrita[4];
+
+void pide(char *titulo)                 /* deja en escrita[] cuatro cifras */
+{
+    unsigned char n; char t;
+    do {
+        n = 0;
+        lcd(0x01, 0); lcd_pon(0, 0, titulo); lcd(0xC0, 0);
+        while (1) {
+            t = tecla();
+            if (t >= '0' && t <= '9' && n < 4) { escrita[n++] = t; lcd('*', 1); }
+            if (t == '*') break;
+            if (t == '#' && n == 4) return;
+        }
+    } while (1);
+}
+
+void main(void)
+{
+    unsigned char i, fallos = 0;
+    bit igual;
+
+    lcd_ini();
+    if (ee_lee(0) != 0x51) {            /* primera vez: graba la clave inicial */
+        for (i = 0; i < 4; i++) ee_guarda(1 + i, '1' + i);
+        ee_guarda(0, 0x51);
+    }
+    while (1) {
+        for (i = 0; i < 4; i++) clave[i] = ee_lee(1 + i);
+        pide("Clave y #:");
+        igual = 1;
+        for (i = 0; i < 4; i++) if (escrita[i] != clave[i]) igual = 0;
+        if (igual) {
+            fallos = 0; RELE = 0;
+            lcd(0x01, 0); lcd_pon(0, 0, "Puerta abierta"); lcd_pon(1, 0, "A: nueva clave");
+            if (tecla() == 'A') {
+                pide("Clave nueva y #:");
+                for (i = 0; i < 4; i++) ee_guarda(1 + i, escrita[i]);
+            }
+            RELE = 1;
+        } else {
+            lcd(0x01, 0); lcd_pon(0, 0, "Clave erronea");
+            if (++fallos == 3) { fallos = 0; lcd_pon(1, 0, "Bloqueada 5 s"); retardo_ms(4000); }
+            retardo_ms(1000);
+        }
+    }
+}
+`, { ...off, ...LCDP, keypad: { on: true, port: 1 }, i2c: { on: true, scl: 'P3.6', sda: 'P3.7' }, out: { on: true, buz: '', rel: 'P3.5', relLow: true } });
+add(P, 'Calculadora', `/* Calculadora de enteros con teclado 4x4 y LCD.
+   A suma, B resta, C multiplica, D divide, # da el resultado y * borra. */
+#include <reg52.h>
+#include <stdio.h>
+
+${MS}
+${LCD}
+${KEY}
+void main(void)
+{
+    long a = 0, b = 0;                  /* resultado hasta ahora y número que se escribe */
+    char op = 'A', t;
+    char idata txt[17];
+    bit error = 0;
+
+    lcd_ini();
+    while (1) {
+        if (error) lcd_pon(1, 0, "           Error");
+        else { sprintf(txt, "%16ld", b); lcd_pon(1, 0, txt); }
+        t = tecla();
+        if (t >= '0' && t <= '9') {
+            if (b < 100000000L) b = b * 10 + (t - '0');
+            continue;
+        }
+        if (t == '*') { a = b = 0; op = 'A'; error = 0; lcd(0x01, 0); continue; }
+        switch (op) {                   /* primero se resuelve la operación pendiente */
+        case 'A': a += b; break;
+        case 'B': a -= b; break;
+        case 'C': a *= b; break;
+        case 'D': if (b) a /= b; else error = 1; break;
+        }
+        if (t == '#') {
+            b = a; a = 0; op = 'A';
+            lcd_pon(0, 0, "                ");
+        } else {
+            op = t; b = 0;
+            sprintf(txt, "%14ld %c", a, "+-x/"[t - 'A']);
+            lcd_pon(0, 0, txt);
+        }
+    }
+}
+`, { ...off, ...LCDP, keypad: { on: true, port: 1 } });
+add(P, 'Reloj calendario (DS1302) con LCD', `/* Reloj con fecha: DS1302 y LCD. El pulsador de P3.2 elige qué se ajusta
+   (hora, minutos, día, mes o año) y el de P3.3 lo aumenta. */
+#include <reg52.h>
+#include <stdio.h>
+
+${MS}
+${LCD}
+sbit RST  = P1^5;
+sbit SCLK = P1^6;
+sbit IO   = P1^4;
+sbit ELIGE = P3^2;
+sbit MAS   = P3^3;
+
+void ds_byte(unsigned char b)           /* primero el bit de menor peso */
+{
+    unsigned char i;
+    for (i = 0; i < 8; i++) { IO = b & 1; SCLK = 1; SCLK = 0; b >>= 1; }
+}
+void ds_escribe(unsigned char reg, unsigned char v)     /* v en decimal */
+{
+    RST = 0; SCLK = 0; RST = 1;
+    ds_byte(0x80 | (reg << 1)); ds_byte((v / 10 << 4) | (v % 10));
+    RST = 0;
+}
+unsigned char ds_lee(unsigned char reg)
+{
+    unsigned char i, b = 0;
+    RST = 0; SCLK = 0; RST = 1;
+    ds_byte(0x81 | (reg << 1));
+    IO = 1;
+    for (i = 0; i < 8; i++) { b >>= 1; if (IO) b |= 0x80; SCLK = 1; SCLK = 0; }
+    RST = 0;
+    if (reg == 0) b &= 0x7F;
+    return (b >> 4) * 10 + (b & 15);
+}
+
+/* registros: 0 segundos, 1 minutos, 2 hora, 3 día, 4 mes, 6 año */
+unsigned char code reg[5]  = { 2, 1, 3, 4, 6 };
+unsigned char code minimo[5] = { 0, 0, 1, 1, 0 };
+unsigned char code maximo[5] = { 23, 59, 31, 12, 99 };
+char code *code nombre[6] = { "    ", "HORA", "MIN ", "DIA ", "MES ", "ANO " };
+
+void main(void)
+{
+    unsigned char sel = 0, v, s, antes = 99;
+    char idata txt[17];
+
+    lcd_ini();
+    ds_escribe(7, 0);                   /* permite escribir */
+    while (1) {
+        s = ds_lee(0);
+        if (s != antes) {
+            antes = s;
+            sprintf(txt, "%02bu/%02bu/20%02bu  %s", ds_lee(3), ds_lee(4), ds_lee(6), nombre[sel]);
+            lcd_pon(0, 0, txt);
+            sprintf(txt, "%02bu:%02bu:%02bu", ds_lee(2), ds_lee(1), s);
+            lcd_pon(1, 4, txt);
+        }
+        if (!ELIGE) {
+            if (++sel == 6) sel = 0;
+            antes = 99; retardo_ms(20); while (!ELIGE) ; retardo_ms(20);
+        }
+        if (!MAS && sel) {
+            v = ds_lee(reg[sel - 1]) + 1;
+            if (v > maximo[sel - 1]) v = minimo[sel - 1];
+            ds_escribe(reg[sel - 1], v);
+            antes = 99; retardo_ms(200);
+        }
+    }
+}
+`, { leds: { on: false }, buttons: { on: true, port: 3, names: { 2: 'ELIGE', 3: 'MAS' } }, ...LCDP, rtc: { on: true, ce: 'P1.5', clk: 'P1.6', io: 'P1.4' } });
+add(P, 'Alarma de temperatura', `/* Termómetro DS18B20 con LCD y alarma. P3.2 sube el límite y P3.3 lo baja.
+   Suena el zumbador (P1.5, activo en bajo) mientras se supere el límite, y no se
+   apaga hasta que baja un grado: esa histéresis evita que se dispare sin parar. */
+#include <reg52.h>
+#include <intrins.h>
+#include <stdio.h>
+
+${MS}
+${LCD}
+sbit DQ       = P3^7;
+sbit ZUMBADOR = P1^5;
+sbit SUBE     = P3^2;
+sbit BAJA     = P3^3;
+
+void us(unsigned char n) { while (--n) ; }      /* algo más de 2 us por vuelta */
+
+void ow_reset(void) { DQ = 0; us(250); DQ = 1; us(240); }
+void ow_escribe(unsigned char b)
+{
+    unsigned char i;
+    for (i = 0; i < 8; i++) {
+        DQ = 0; _nop_(); _nop_();
+        DQ = b & 1; us(28); DQ = 1; b >>= 1;
+    }
+}
+unsigned char ow_lee(void)
+{
+    unsigned char i, b = 0;
+    for (i = 0; i < 8; i++) {
+        DQ = 0; _nop_(); _nop_(); DQ = 1; _nop_(); _nop_(); _nop_();
+        b >>= 1; if (DQ) b |= 0x80;
+        us(28);
+    }
+    return b;
+}
+int temperatura(void)                   /* en dieciseisavos de grado */
+{
+    unsigned char l, h;
+    ow_reset(); ow_escribe(0xCC); ow_escribe(0xBE);
+    l = ow_lee(); h = ow_lee();
+    return (h << 8) | l;
+}
+
+void main(void)
+{
+    int t; unsigned char n; signed char limite = 30;
+    bit alarma = 0;
+    char idata txt[17];
+
+    lcd_ini();
+    while (1) {
+        ow_reset(); ow_escribe(0xCC); ow_escribe(0x44);     /* empieza a medir */
+        for (n = 0; n < 80; n++) {                          /* 750 ms, atento a los pulsadores */
+            if (n % 20 == 0) {
+                if (!SUBE && limite < 99) limite++;
+                if (!BAJA && limite > 0) limite--;
+                sprintf(txt, "Limite: %3bd C  ", limite);
+                lcd_pon(1, 0, txt);
+            }
+            retardo_ms(10);
+        }
+        t = temperatura();
+        if (t >= limite * 16) alarma = 1;
+        else if (t < (limite - 1) * 16) alarma = 0;
+        ZUMBADOR = !alarma;
+        sprintf(txt, "Temp: %3d.%d %s ", t / 16, (t & 15) * 10 / 16, alarma ? "ALTA" : "    ");
+        lcd_pon(0, 0, txt);
+    }
+}
+`, { leds: { on: false }, buttons: { on: true, port: 3, names: { 2: 'SUBE', 3: 'BAJA' } }, ...LCDP, temp: { on: true, pin: 'P3.7', temp: 25 }, out: { on: true, buz: 'P1.5', buzLow: true } });
+add(P, 'Juego de la serpiente', `/* La serpiente en una matriz de LED de 8x8: filas en P0 (activas en alto) y
+   columnas en P2 (activas en bajo). Pulsadores: P3.2 izquierda y P3.3 derecha.
+   Cada bocado la alarga. Si se muerde, el juego vuelve a empezar. */
+#include <reg52.h>
+#include <stdlib.h>
+
+sbit IZQ = P3^2;
+sbit DER = P3^3;
+
+unsigned char pantalla[8];
+unsigned char idata cuerpo[40];                /* cada trozo: fila * 8 + columna */
+unsigned char largo, comida, rumbo;            /* rumbo: 0 derecha, 1 abajo, 2 izquierda, 3 arriba */
+volatile unsigned char tiempo = 0;
+volatile bit giro_izq = 0, giro_der = 0;
+
+void barrido(void) interrupt 1                 /* cada 2 ms enciende una fila */
+{
+    static unsigned char f = 0;
+    static bit i0 = 1, d0 = 1;
+    TH0 = 0xF8; TL0 = 0xCD;
+    P0 = 0;
+    P2 = ~pantalla[f];
+    P0 = 1 << f;
+    if (++f == 8) {                            /* cada 16 ms mira los pulsadores */
+        f = 0; tiempo++;
+        if (i0 && !IZQ) giro_izq = 1;
+        if (d0 && !DER) giro_der = 1;
+        i0 = IZQ; d0 = DER;
+    }
+}
+
+bit ocupada(unsigned char p)
+{
+    unsigned char i;
+    for (i = 0; i < largo; i++) if (cuerpo[i] == p) return 1;
+    return 0;
+}
+void pon_comida(void) { do comida = rand() & 63; while (ocupada(comida)); }
+void dibuja(void)
+{
+    unsigned char idata b[8];
+    unsigned char i;
+    for (i = 0; i < 8; i++) b[i] = 0;
+    for (i = 0; i < largo; i++) b[cuerpo[i] >> 3] |= 1 << (cuerpo[i] & 7);
+    b[comida >> 3] |= 1 << (comida & 7);
+    for (i = 0; i < 8; i++) pantalla[i] = b[i];
+}
+void empieza(void)
+{
+    largo = 3; rumbo = 0;
+    cuerpo[0] = 26; cuerpo[1] = 25; cuerpo[2] = 24;
+    pon_comida();
+}
+
+void main(void)
+{
+    unsigned char f, c, p, i;
+
+    TMOD = 0x01; ET0 = 1; EA = 1; TR0 = 1;
+    empieza();
+    while (1) {
+        dibuja();
+        while (tiempo < 25) ;                  /* 400 ms por paso */
+        srand(TL0); tiempo = 0;                /* el azar sale del temporizador */
+        if (giro_der) rumbo = (rumbo + 1) & 3;
+        if (giro_izq) rumbo = (rumbo - 1) & 3;
+        giro_izq = giro_der = 0;
+        f = cuerpo[0] >> 3; c = cuerpo[0] & 7;
+        switch (rumbo) {                       /* al salir por un lado entra por el otro */
+        case 0: c = (c + 1) & 7; break;
+        case 1: f = (f + 1) & 7; break;
+        case 2: c = (c - 1) & 7; break;
+        case 3: f = (f - 1) & 7; break;
+        }
+        p = f * 8 + c;
+        if (ocupada(p)) {                      /* se ha mordido */
+            for (i = 0; i < 8; i++) pantalla[i] = 0xFF;
+            tiempo = 0; while (tiempo < 60) ;
+            empieza();
+            continue;
+        }
+        if (p == comida) { if (largo < 40) largo++; }
+        for (i = largo - 1; i; i--) cuerpo[i] = cuerpo[i - 1];
+        cuerpo[0] = p;
+        if (p == comida) pon_comida();
+    }
+}
+`, { leds: { on: false }, buttons: { on: true, port: 3, names: { 2: 'IZQ', 3: 'DER' } }, mat: { on: true, row: 0, col: 2, rowLow: false, colLow: true } });
+const FONT = { H: [0x7F, 8, 8, 8, 0x7F], O: [0x3E, 0x41, 0x41, 0x41, 0x3E], L: [0x7F, 0x40, 0x40, 0x40, 0x40], A: [0x7E, 9, 9, 9, 0x7E], ' ': [0, 0, 0], 8: [0x36, 0x49, 0x49, 0x49, 0x36], 0: [0x3E, 0x51, 0x49, 0x45, 0x3E], 5: [0x27, 0x45, 0x45, 0x45, 0x39], 1: [0x42, 0x7F, 0x40] };
+const cols = [...'HOLA 8051'].map(c => [c, FONT[c]]);
+add(P, 'Texto desplazante en la matriz', `/* «HOLA 8051» se desplaza por una matriz de 8x8.
+   Aquí se barren las columnas: P2 elige una (activa en bajo) y P0 da sus filas.
+   Para otros textos use Herramientas > Imágenes y texto a bytes, por columnas. */
+#include <reg52.h>
+
+unsigned char code texto[] = {
+    0, 0, 0, 0, 0, 0, 0, 0,                    /* entra desde la derecha */
+${cols.map(([c, a]) => `    ${[...a, 0].map(x => '0x' + x.toString(16).toUpperCase().padStart(2, '0')).join(', ')},${' '.repeat(Math.max(1, 36 - a.length * 6))}/* ${c === ' ' ? 'espacio' : c} */`).join('\n')}
+    0, 0, 0, 0, 0, 0, 0, 0
+};
+#define FIN (sizeof(texto) - 8)
+
+volatile unsigned char inicio = 0;
+
+void barrido(void) interrupt 1                 /* cada 2 ms, una columna */
+{
+    static unsigned char c = 0, vueltas = 0;
+    TH0 = 0xF8; TL0 = 0xCD;
+    P2 = 0xFF;                                 /* apaga antes de cambiar: evita sombras */
+    P0 = texto[inicio + c];
+    P2 = ~(1 << c);
+    if (++c == 8) {
+        c = 0;
+        if (++vueltas == 7) {                  /* avanza una columna cada 112 ms */
+            vueltas = 0;
+            if (++inicio > FIN) inicio = 0;
+        }
+    }
+}
+
+void main(void)
+{
+    TMOD = 0x01; ET0 = 1; EA = 1; TR0 = 1;
+    while (1) PCON |= 0x01;                    /* el procesador descansa entre interrupciones */
+}
+`, { ...off, mat: { on: true, row: 0, col: 2, rowLow: false, colLow: true } });
+const NT = [262, 294, 330, 349, 392, 440, 494, 523, 587, 659, 698, 784, 880, 988, 1047, 1175];
+add(P, 'Piano con el teclado', `/* Cada tecla del teclado 4x4 (P1) es una nota, de Do4 a Re6. Zumbador pasivo en P3.5.
+   En la placa virtual marque «Sonido» y ejecute en tiempo real para oírlo. */
+#include <reg52.h>
+
+sbit ZUMBADOR = P3^5;
+
+unsigned int code recarga[16] = {              /* 65536 - 921600 / (2 * frecuencia) */
+${[0, 4, 8, 12].map(i => '    ' + NT.slice(i, i + 4).map(h => Math.round(65536 - 460800 / h)).join(', ')).join(',\n')}
+};
+unsigned char alto, bajo;
+
+void tono(void) interrupt 1
+{
+    TH0 = alto; TL0 = bajo;
+    ZUMBADOR = !ZUMBADOR;
+}
+
+unsigned char explora(void)                    /* 0 a 15, o 255 si no hay tecla */
+{
+    unsigned char f, c;
+    for (f = 0; f < 4; f++) {
+        P1 = ~(1 << f);
+        for (c = 0; c < 4; c++)
+            if (!(P1 & (0x10 << c))) return f * 4 + c;
+    }
+    return 255;
+}
+
+void main(void)
+{
+    unsigned char k, antes = 255;
+    TMOD = 0x01; ET0 = 1; EA = 1;
+    while (1) {
+        k = explora();
+        if (k == antes) continue;
+        antes = k;
+        TR0 = 0; ZUMBADOR = 1;
+        if (k != 255) {
+            alto = recarga[k] >> 8; bajo = recarga[k];
+            TH0 = alto; TL0 = bajo; TR0 = 1;
+        }
+    }
+}
+`, { ...off, keypad: { on: true, port: 1 }, out: { on: true, buz: 'P3.5', buzLow: true } });
+add(P, 'Motor con velocidad regulada', `/* Regulador de velocidad en lazo cerrado. El motor se gobierna con PWM en P1.0 y
+   un sensor de 20 ranuras da los pulsos en P3.5, que cuenta el Timer 1.
+   Cada 100 ms se compara la velocidad con la pedida y se corrige la potencia.
+   Los pulsadores P3.2 y P3.3 la suben y la bajan. Vea la gráfica del terminal. */
+#include <reg52.h>
+#include <stdio.h>
+
+sbit MOTOR = P1^0;
+sbit SUBE  = P3^2;
+sbit BAJA  = P3^3;
+
+unsigned char potencia = 0;                    /* de 0 a 100 */
+volatile bit toca = 0;
+
+void pwm(void) interrupt 1                     /* cada 100 us: periodo de 10 ms */
+{
+    static unsigned char n = 0, d = 0;
+    MOTOR = n < potencia;
+    if (++n == 100) { n = 0; if (++d == 10) { d = 0; toca = 1; } }
+}
+
+void main(void)
+{
+    unsigned int pulsos, rpm, pedida = 1500;
+    int error, suma = 0, p;
+
+    /* Timer 0: 100 us con recarga. Timer 1: contador de P3.5. Timer 2: 9600 baudios */
+    TMOD = 0x52; TH0 = TL0 = 256 - 92;
+    SCON = 0x52; RCAP2H = 0xFF; RCAP2L = 0xDC; T2CON = 0x34;
+    TH1 = TL1 = 0; TR1 = 1; TR0 = 1; ET0 = 1; EA = 1;
+
+    while (1) {
+        while (!toca) ;
+        toca = 0;
+        TR1 = 0; pulsos = (TH1 << 8) | TL1; TH1 = TL1 = 0; TR1 = 1;
+        rpm = pulsos * 30;                     /* pulsos en 0,1 s, 20 por vuelta */
+
+        error = (int)(pedida - rpm) / 10;      /* regulador proporcional e integral */
+        suma += error;
+        if (suma > 2000) suma = 2000;
+        if (suma < 0) suma = 0;
+        p = error / 4 + suma / 20;
+        if (p < 0) p = 0;
+        if (p > 100) p = 100;
+        potencia = p;
+
+        printf("%u,%u,%d\\n", pedida, rpm, p);
+        if (!SUBE && pedida < 2700) pedida += 100;
+        if (!BAJA && pedida > 300) pedida -= 100;
+    }
+}
+`, { leds: { on: false }, buttons: { on: true, port: 3, names: { 2: 'SUBE', 3: 'BAJA' } }, dcm: { on: true, pin: 'P1.0', low: false, dir: '', sen: 'P3.5', rpm: 3000, ppr: 20 } });
+add(P, 'Generador de ondas con DAC', `/* Generador de funciones con un convertidor digital-analógico en P1.
+   El pulsador de P3.2 cambia entre seno, triángulo, diente de sierra y cuadrada.
+   El osciloscopio de la placa virtual muestra la forma de onda. */
+#include <reg52.h>
+
+sbit ONDA = P3^2;
+
+unsigned char code seno[32] = {
+${[0, 8, 16, 24].map(i => '    ' + Array.from({ length: 8 }, (_, k) => String(Math.round(127.5 + 127.5 * Math.sin((i + k) * Math.PI / 16))).padStart(3)).join(', ')).join(',\n')}
+};
+unsigned char onda = 0;
+
+void muestra(void) interrupt 1                 /* 32 muestras por ciclo, una cada 208 us */
+{
+    static unsigned char n = 0;
+    switch (onda) {
+    case 0: P1 = seno[n]; break;
+    case 1: P1 = n < 16 ? n * 17 : (31 - n) * 17; break;
+    case 2: P1 = n * 8; break;
+    case 3: P1 = n < 16 ? 255 : 0; break;
+    }
+    n = (n + 1) & 31;
+}
+
+void main(void)
+{
+    unsigned int i;
+    TMOD = 0x02; TH0 = TL0 = 256 - 192;        /* 150 Hz a la salida */
+    ET0 = 1; EA = 1; TR0 = 1;
+    while (1) {
+        if (!ONDA) {
+            onda = (onda + 1) & 3;
+            for (i = 0; i < 5000; i++) ;
+            while (!ONDA) ;
+            for (i = 0; i < 5000; i++) ;
+        }
+    }
+}
+`, { leds: { on: false }, buttons: { on: true, port: 3, names: { 2: 'ONDA' } }, dac: { on: true, port: 1, ms: 20 } });
+add(C, 'Ocho displays con 74HC138 (placa china)', `/* Contador en los ocho displays de las placas chinas A2 y HC6800: segmentos en P0
+   (cátodo común) y el 74HC138 en P2.2, P2.3 y P2.4 elige cuál se enciende. */
+#include <reg52.h>
+
+unsigned char code cifra[10] = { 0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07, 0x7F, 0x6F };
+unsigned char d[8];                            /* d[0] son las unidades */
+
+void barrido(void) interrupt 1                 /* cada 1 ms */
+{
+    static unsigned char k = 0;
+    TH0 = 0xFC; TL0 = 0x6E;
+    P0 = 0;                                    /* apaga antes de cambiar de display */
+    P2 = (P2 & 0xE3) | (k << 2);               /* solo toca P2.2, P2.3 y P2.4 */
+    P0 = cifra[d[k]];
+    k = (k + 1) & 7;
+}
+
+void main(void)
+{
+    unsigned char i; unsigned int j;
+    TMOD = 0x01; ET0 = 1; EA = 1; TR0 = 1;
+    while (1) {
+        for (i = 0; i < 8; i++) {              /* suma uno, con acarreo decimal */
+            if (++d[i] < 10) break;
+            d[i] = 0;
+        }
+        for (j = 0; j < 1000; j++) ;
+    }
+}
+`, { ...off, ...JSON.parse(JSON.stringify({ seg: g.DISP51.BOARDS['Placa china con 74HC138 (A2, HC6800)'].seg })) });
+add(M, 'Grabar sin apagar la placa', `/* Programa preparado para volver a grabarse sin tocar el interruptor.
+   Grábelo una vez de la forma habitual. Después, en el diálogo de grabar, marque
+   «Sin apagar la placa» a 9600 baudios: el IDE envía la orden y el chip salta solo
+   al cargador. Mientras tanto los LED de P2 cuentan segundos. */
+#include <reg52.h>
+
+${g.UTIL3.hot(11059200, 9600, true)}
+void main(void)
+{
+    unsigned char s = 0, n;
+
+    salto_ini();                               /* prepara el puerto serie y la vigilancia */
+    TMOD = 0x01;
+    while (1) {
+        P2 = ~s++;
+        for (n = 0; n < 20; n++) {             /* 20 x 50 ms */
+            TH0 = 0x4C; TL0 = 0x00; TF0 = 0; TR0 = 1;
+            while (!TF0) ;
+        }
+    }
+}
+`, mine());
+})(globalThis);
+</script>
+<script>
 /* Curso breve y preguntas de repaso */
 (function (g) {
 'use strict';
@@ -4796,7 +6321,7 @@ let LH = 19; const X = { body: {}, names: {}, draw: {}, mark: null }; // X: punt
 const KEY = 'ide8051';
 let store = null; try { store = JSON.parse(localStorage.getItem(KEY)); } catch (e) { }
 // Los datos importados o guardados pueden venir dañados: solo se aceptan valores del mismo tipo que los de fábrica
-const RANGE = { digits: [1, 8], hz: [.1, 1e5], duty: [1, 99], rev: [1, 1e6], digShift: [0, 4], shift: [0, 4] }, obj = v => v && typeof v === 'object' && !Array.isArray(v) ? v : null;
+const RANGE = { digits: [1, 8], hz: [.1, 1e5], duty: [1, 99], rev: [1, 1e6], digShift: [0, 4], shift: [0, 4], dec: [0, 2], rpm: [60, 20000], ppr: [1, 100], ms: [1, 1000] }, obj = v => v && typeof v === 'object' && !Array.isArray(v) ? v : null;
 const cleanBoard = src => { const b = SIM51.BOARD_DEF(); for (const k in b) { const s = obj(src) && obj(src[k]); if (!s) continue; for (const f in b[k]) { const d = b[k][f], v = s[f]; if (v === undefined) continue; if (typeof d === 'number') { const [lo, hi] = RANGE[f] || (/^(port|digPort|row|col)$/.test(f) ? [0, 5] : [-1e6, 1e6]); if (v !== null && typeof v !== 'object' && Number.isFinite(+v) && +v >= lo && +v <= hi) b[k][f] = +v; } else if (typeof d === 'boolean') b[k][f] = !!v; else if (Array.isArray(d)) { if (Array.isArray(v)) b[k][f] = d.map((x, i) => v[i] >= 0 && v[i] <= 255 ? +v[i] : x); } else if (typeof v === 'string' && v.length < 20 && (f !== 'size' || SIM51.LCD_SZ[v])) b[k][f] = v; } if (k === 'buttons' && obj(s.names)) { b[k].names = {}; for (let i = 0; i < 8; i++) if (s.names[i]) b[k].names[i] = String(s.names[i]).slice(0, 12); } } return b; };
 const mkPrj = (files, board, dev) => { const b = cleanBoard(board); return { files, board: b, device: dev || 'STC89C52RC', fosc: 11059200, model: 'SMALL', define: '', bps: {}, open: [Object.keys(files)[0]], cur: Object.keys(files)[0] }; };
 const myBoard = () => JSON.parse(JSON.stringify((store && store.board) || SIM51.MI_PLACA)); // placa habitual del usuario
@@ -4835,7 +6360,7 @@ function refresh() {
   prjList(); $('sdev').textContent = `${P.device}  ${(P.fosc / 1e6).toFixed(4)} MHz`; tree(); tabs(); show(P.cur);
 }
 function tree() {
-  const g = { 'Código fuente': n => /\.(c|a51|asm|src|s)$/i.test(n), 'Cabeceras y otros': n => !/\.(c|a51|asm|src|s)$/i.test(n) };
+  const g = { 'Código fuente': n => /\.(c|a51|asm|src|s)$/i.test(n), 'Objetos y bibliotecas': n => /\.(obj|lib)$/i.test(n), 'Cabeceras y otros': n => !/\.(c|a51|asm|src|s|obj|lib)$/i.test(n) };
   let h = ''; for (const k in g) { const l = Object.keys(P.files).filter(g[k]).sort(); if (l.length) h += `<div class="grp">${k}</div>` + l.map(n => `<div class="it${n === P.cur ? ' on' : ''}" data-f="${esc(n)}" tabindex="0"><span>${esc(n)}</span><button data-r="1" title="Renombrar" aria-label="Renombrar ${esc(n)}">✎</button><button data-d="1" title="Quitar" aria-label="Quitar ${esc(n)}">×</button></div>`).join(''); }
   const ex = Object.keys(extra); if (ex.length) h += '<div class="grp">Archivos generados</div>' + ex.map(n => `<div class="it${n === P.cur ? ' on' : ''}" data-f="${esc(n)}" tabindex="0"><span>${esc(n)}</span><button data-s="1" title="Descargar" aria-label="Descargar ${esc(n)}">↓</button></div>`).join('');
   $('tree').innerHTML = h;
@@ -4862,7 +6387,7 @@ $('tabs').onclick = e => { const b = e.target.closest('button'); if (!b) return;
 function touch() { dirty = true; save(); }
 function download(n, t) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([t], { type: 'application/octet-stream' })); a.download = n; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); }
 function ask(title, body, ok, val, cancel = 'Cancelar') {
-  return new Promise(r => { const d = $('dlg'); d.innerHTML = `<form method="dialog"><h2>${title}</h2>${body}<div class="a">${cancel ? `<button value="" formnovalidate>${cancel}</button>` : ''}<button class="pri" value="ok" id="dok">${ok}</button></div></form>`; let v = null; $('dok').onclick = () => v = val ? val() : true; d.className = ''; d.onclose = () => { r(v); }; d.showModal(); const i = d.querySelector('input,select'); (i || $('dok')).focus(); d.querySelector('form').onkeydown = e => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') { e.preventDefault(); $('dok').click(); } }; });
+  return new Promise(r => { const d = $('dlg'); d.innerHTML = `<form method="dialog"><h2>${title}</h2>${body}<div class="a">${cancel ? `<button value="" formnovalidate>${cancel}</button>` : ''}<button class="pri" value="ok" id="dok">${ok}</button></div></form>`; let v = null; $('dok').onclick = () => v = val ? val() : true; d.className = ''; d.onclose = () => { if (!d.open) r(v); }; /* el cierre del diálogo anterior puede llegar tarde */ d.showModal(); const i = d.querySelector('input,select'); (i || $('dok')).focus(); d.querySelector('form').onkeydown = e => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') { e.preventDefault(); $('dok').click(); } }; });
 }
 
 // ================= editor =================
@@ -5106,10 +6631,10 @@ function buildBoard() {
   const b = P.board; $('lasig').value = P.sig || [0, 1, 2, 3].map(i => `P${b.leds.on ? b.leds.port : 1}.${i}`).join(', ');
   const body = {
     leds: `<div class="board leds">${[7, 6, 5, 4, 3, 2, 1, 0].map(i => `<div><div class="led" data-l="${i}"></div>${i}</div>`).join('')}</div><div class="cfg">Puerto ${ps('leds', 'port', b.leds.port, b.hc.on)} ${bs('leds', 'low', b.leds.low, 'Activo en bajo', 'Activo en alto')}</div>`,
-    buttons: `<div class="btns">${(nm => [7, 6, 5, 4, 3, 2, 1, 0].filter(i => !nm || nm[i]).map(i => `<button data-p="${i}" aria-label="Pulsador ${nm ? esc(nm[i]) : 'bit ' + i}">${nm ? `<b>${esc(nm[i])}</b> P${b.buttons.port}.${i}` : '.' + i}</button>`))(b.buttons.names).join('')}</div><div class="cfg">Puerto ${ps('buttons', 'port', b.buttons.port)} Conecta a masa al pulsar. Mayús + clic lo deja fijo.</div>`,
-    seg: `<div class="board"><canvas id="seg" style="width:100%;height:78px"></canvas></div><div class="cfg">Segmentos ${ps('seg', 'port', b.seg.port, b.hc.on)} ${bs('seg', 'anode', b.seg.anode, 'Ánodo común', 'Cátodo común')} Dígitos <select data-c="seg.digits" aria-label="Número de dígitos">${[1, 2, 3, 4, 6, 8].map(n => `<option${n === b.seg.digits ? ' selected' : ''}>${n}</option>`).join('')}</select> en ${ps('seg', 'digPort', b.seg.digPort, b.hc.on)} desde bit <select data-c="seg.digShift" aria-label="Primer bit">${[0, 1, 2, 3, 4, 5, 6, 7].map(n => `<option${n === b.seg.digShift ? ' selected' : ''}>${n}</option>`).join('')}</select> ${bs('seg', 'digLow', b.seg.digLow, 'activos en bajo', 'activos en alto')} ${bs('seg', 'digRev', b.seg.digRev, 'primer bit a la derecha', 'primer bit a la izquierda')} ${bs('seg', 'rev', b.seg.rev, 'a en bit 7', 'a en bit 0')}</div>`,
+    buttons: `<div class="btns">${(nm => [7, 6, 5, 4, 3, 2, 1, 0].filter(i => !nm || nm[i]).map(i => `<button data-p="${i}" aria-label="Pulsador ${nm ? esc(nm[i]) : 'bit ' + i}">${nm ? `<b>${esc(nm[i])}</b> P${b.buttons.port}.${i}` : '.' + i}</button>`))(b.buttons.names).join('')}</div><div class="cfg">Puerto ${ps('buttons', 'port', b.buttons.port)} ${bs('buttons', 'reb', b.buttons.reb, 'Con rebotes', 'Sin rebotes')} Conecta a masa al pulsar. Mayús + clic lo deja fijo.</div>`,
+    seg: `<div class="board"><canvas id="seg" style="width:100%;height:78px"></canvas></div><div class="cfg">Segmentos ${ps('seg', 'port', b.seg.port, b.hc.on)} ${bs('seg', 'anode', b.seg.anode, 'Ánodo común', 'Cátodo común')} Dígitos <select data-c="seg.digits" aria-label="Número de dígitos">${[1, 2, 3, 4, 6, 8].map(n => `<option${n === b.seg.digits ? ' selected' : ''}>${n}</option>`).join('')}</select> en ${ps('seg', 'digPort', b.seg.digPort, b.hc.on)} desde bit <select data-c="seg.digShift" aria-label="Primer bit">${[0, 1, 2, 3, 4, 5, 6, 7].map(n => `<option${n === b.seg.digShift ? ' selected' : ''}>${n}</option>`).join('')}</select> ${bs('seg', 'digLow', b.seg.digLow, 'activos en bajo', 'activos en alto')} ${bs('seg', 'digRev', b.seg.digRev, 'primer bit a la derecha', 'primer bit a la izquierda')} ${bs('seg', 'rev', b.seg.rev, 'a en bit 7', 'a en bit 0')} <select data-c="seg.dec" aria-label="Circuito intermedio">${['Conexión directa', 'Dígitos con 74HC138', 'Dos registros 74HC573'].map((t, i) => `<option value="${i}"${i === b.seg.dec ? ' selected' : ''}>${t}</option>`).join('')}</select>${b.seg.dec === 2 ? ` Carga de segmentos ${pinIn('seg.la', b.seg.la)} y de dígitos ${pinIn('seg.lb', b.seg.lb)}` : ''}</div>`,
     lcd: `<canvas id="lcd"></canvas><div class="cfg">Tamaño <select data-c="lcd.size" aria-label="Tamaño del LCD">${Object.keys(SIM51.LCD_SZ).map(x => `<option${x === b.lcd.size ? ' selected' : ''}>${x}</option>`).join('')}</select> Datos ${ps('lcd', 'port', b.lcd.port)} ${['rs', 'rw', 'en'].map(k => `<label>${k.toUpperCase()} <input type="text" size="4" data-pn="1" data-c="lcd.${k}" value="${esc(b.lcd[k])}"></label>`).join('')} <select data-c="lcd.lowNib" data-b="1" aria-label="Bus de 4 bits"><option value="">4 bits en D4-D7</option><option value="1"${b.lcd.lowNib ? ' selected' : ''}>4 bits en Px.0-Px.3</option></select> Deje RW vacío si va a masa.</div>`,
-    keypad: `<div class="kp">${[...'123A456B789C*0#D'].map((c, i) => `<button data-k="${i}">${c}</button>`).join('')}</div><div class="cfg">Puerto ${ps('keypad', 'port', b.keypad.port)} filas en bits 0-3, columnas en 4-7</div>`,
+    keypad: `<div class="kp">${[...'123A456B789C*0#D'].map((c, i) => `<button data-k="${i}">${c}</button>`).join('')}</div><div class="cfg">Puerto ${ps('keypad', 'port', b.keypad.port)} ${bs('keypad', 'inv', b.keypad.inv, 'filas en bits 7-4, columnas en 3-0', 'filas en bits 0-3, columnas en 4-7')}</div>`,
     out: `<div class="row" style="padding:0"><span class="led" id="buz" style="margin:0"></span><span id="buzt" style="flex:1">Zumbador</span><label><input type="checkbox" id="snd"${snd ? ' checked' : ''}> Sonido</label></div><div class="row" style="padding:6px 0 0"><span class="led" id="rel" style="margin:0"></span><span id="relt">Relé</span></div><div class="cfg">Zumbador ${pinIn('out.buz', b.out.buz)} ${bs('out', 'buzLow', b.out.buzLow, 'Activo en bajo', 'Activo en alto')}</div><div class="cfg">Relé ${pinIn('out.rel', b.out.rel)} ${bs('out', 'relLow', b.out.relLow, 'Activo en bajo', 'Activo en alto')}</div>`,
     i2c: `${b.i2c.ch.map((v, i) => `<label style="display:flex;gap:6px;align-items:center">AIN${i} <input type="range" min="0" max="255" value="${v}" data-ch="${i}" style="flex:1;min-width:0"><span class="mono" style="width:3ch;text-align:right">${v}</span></label>`).join('')}<div class="cfg"><span id="dac"></span></div><details><summary>Contenido de la EEPROM</summary><pre id="eehex" class="mono" style="margin:4px 0;font-size:10.5px;overflow:auto"></pre><button id="eeclr">Borrar</button></details><div class="cfg">SCL ${pinIn('i2c.scl', b.i2c.scl)} SDA ${pinIn('i2c.sda', b.i2c.sda)} Direcciones A0H y 90H</div>`
   }; const NM = { ...NAMES, ...X.names }, ALL = Object.keys(NM); for (const k in X.names) body[k] = b[k].on ? X.body[k](b[k], { ps, bs, pinIn }) : '';
@@ -5122,7 +6647,7 @@ $('right').onclick = e => {
   if (e.target.id === 'bsmine') { store.board = JSON.parse(JSON.stringify(P.board)); save(); return msg('Guardada: los proyectos nuevos usarán este cableado'); }
   if (e.target.id === 'eeclr') { const m = (NV[store.cur] || {}).i2c; if (m) m.fill(255); drawI2c(); } };
 const reBoard = () => { save(); if (board) { board.held.fill(0); board.keys.clear(); board.sw = 0; board.setCfg(P.board); } buildBoard(); };
-$('right').onchange = e => { if (e.target.id === 'addc') { if (e.target.value) { P.board[e.target.value].on = true; reBoard(); } return; } if (e.target.id === 'snd') { snd = e.target.checked; tone(0); return; } const d = e.target.dataset; if (d.c) { const [k, f] = d.c.split('.'); P.board[k][f] = d.b ? !!e.target.value : f === 'size' ? e.target.value : /^(port|digPort|digits|digShift|row|col|shift|rev)$/.test(f) && !d.pn ? +e.target.value : e.target.value.trim().toUpperCase(); if (k === 'buttons') delete P.board.buttons.names; if (d.pn !== undefined && P.board[k][f] && !/^P[0-3]\.[0-7]$/.test(P.board[k][f])) msg('Pin no válido: use el formato P2.0', 1); } else return; reBoard(); };
+$('right').onchange = e => { if (e.target.id === 'addc') { if (e.target.value) { P.board[e.target.value].on = true; reBoard(); } return; } if (e.target.id === 'snd') { snd = e.target.checked; tone(0); return; } const d = e.target.dataset; if (d.c) { const [k, f] = d.c.split('.'); P.board[k][f] = d.b ? !!e.target.value : f === 'size' ? e.target.value : /^(port|digPort|digits|digShift|row|col|shift|rev|dec|ms|ppr|rpm)$/.test(f) && !d.pn ? +e.target.value : e.target.value.trim().toUpperCase(); if (k === 'buttons') delete P.board.buttons.names; if (d.pn !== undefined && P.board[k][f] && !/^P[0-3]\.[0-7]$/.test(P.board[k][f])) msg('Pin no válido: use el formato P2.0', 1); } else return; reBoard(); };
 let held = null; const relH = () => { if (held && board) { held.f(false); held.el.classList.remove('on'); } held = null; };
 $('right').onpointerdown = e => { const t = e.target, d = t.dataset; if (d.p === undefined && d.k === undefined) return; if (!board) return msg('Inicie la depuración para usar los pulsadores', 1); const f = d.p !== undefined ? on => board.hold(P.board.buttons.port, +d.p, on) : on => board.key(+d.k, on); if (t.classList.contains('on')) { f(false); t.classList.remove('on'); return; } f(true); t.classList.add('on'); if (!e.shiftKey) held = { f, el: t }; };
 addEventListener('pointerup', relH); addEventListener('blur', relH);
@@ -5171,16 +6696,16 @@ let flashing = false;
 async function chip({ title, note, ok, job, head }) {
   if (flashing) return; if (!('serial' in navigator)) return void ask(head, NOSER, 'Entendido', null, '');
   let ps = []; try { ps = await navigator.serial.getPorts(); } catch (e) { } if (port && !ps.includes(port)) port = null; const def = port || ps[0], opt = (v, t) => `<option value="${v}"${String(v) === (store.fbaud || '2400') ? ' selected' : ''}>${t}</option>`;
-  const v = await ask(head, `<ol style="padding-left:18px"><li>Conecte la placa por USB.</li><li>${def ? `Compruebe el puerto y pulse <b>${ok}</b>.` : 'Pulse <b>Elegir puerto</b> y seleccione el adaptador (suele llamarse “USB Serial” o CH340).'}</li><li>Cuando se le pida, <b>apague y encienda la placa</b> con su interruptor. El chip solo atiende al cargador al arrancar.</li></ol><div class="f">${def ? `<label for="fprt">Puerto</label><select id="fprt">${ps.map((p, i) => `<option value="${i}"${p === def ? ' selected' : ''}>${esc(portName(p))}${ps.length > 1 ? ' (' + (i + 1) + ')' : ''}</option>`).join('')}<option value="">Elegir otro…</option></select>` : ''}<label for="fb">Velocidad</label><select id="fb">${opt(2400, '2400 baudios (más segura)')}${opt(4800, '4800 baudios')}${opt(9600, '9600 baudios')}</select></div>${note}`, def ? ok : 'Elegir puerto', () => ({ b: +$('fb').value, p: $('fprt') && $('fprt').value !== '' ? ps[$('fprt').value] : null, x: Object.fromEntries([...document.querySelectorAll('#dlg [data-o]')].map(e => [e.dataset.o, e.value])) })); if (!v) return;
-  if (String(v.b) !== store.fbaud) { store.fbaud = String(v.b); save(); } if (v.p) port = v.p; else if (!await choosePort()) return; await closeLink();
-  flashing = true; let cancel = false; const d = $('dlg'); d.innerHTML = `<h2>${title}</h2><p id="fs" role="status">Abriendo el puerto…</p><progress id="fp" max="1" value="0"></progress><div class="a"><button id="fc">Cancelar</button></div>`; d.onclose = () => { cancel = true; }; $('fc').onclick = () => { cancel = true; if (!flashing) d.close(); }; d.showModal();
-  const tr = new STC51.WebSerial(port), say = t => { const e = $('fs'); if (e) e.textContent = t; }; bt('out');
-  try { await tr.open(v.b); const t = await job(new STC51.Stc89(tr, { status: say, progress: p => { const e = $('fp'); if (e) e.value = p; }, cancelled: () => cancel }, v.b), v.x); say(t); log(t, 'g'); msg(t); }
+  const v = await ask(head, `<ol style="padding-left:18px"><li>Conecte la placa por USB.</li><li>${def ? `Compruebe el puerto y pulse <b>${ok}</b>.` : 'Pulse <b>Elegir puerto</b> y seleccione el adaptador (suele llamarse “USB Serial” o CH340).'}</li><li>Cuando se le pida, <b>apague y encienda la placa</b> con su interruptor. El chip solo atiende al cargador al arrancar.</li></ol><div class="f">${def ? `<label for="fprt">Puerto</label><select id="fprt">${ps.map((p, i) => `<option value="${i}"${p === def ? ' selected' : ''}>${esc(portName(p))}${ps.length > 1 ? ' (' + (i + 1) + ')' : ''}</option>`).join('')}<option value="">Elegir otro…</option></select>` : ''}<label for="fb">Velocidad</label><select id="fb">${opt(2400, '2400 baudios (más segura)')}${opt(4800, '4800 baudios')}${opt(9600, '9600 baudios')}</select></div><p><label><input type="checkbox" id="fhot"${store.hot ? ' checked' : ''}> Sin apagar la placa</label> <span id="fhb"${store.hot ? '' : ' hidden'}>si el programa que hay grabado lleva la rutina de salto y usa <select id="fhs" aria-label="Velocidad del programa">${[1200, 2400, 4800, 9600, 19200].map(x => `<option${x === (store.hotb || 9600) ? ' selected' : ''}>${x}</option>`).join('')}</select> baudios</span></p>${note}`, def ? ok : 'Elegir puerto', () => ({ h: $('fhot').checked, hb: +$('fhs').value, b: +$('fb').value, p: $('fprt') && $('fprt').value !== '' ? ps[$('fprt').value] : null, x: Object.fromEntries([...document.querySelectorAll('#dlg [data-o]')].map(e => [e.dataset.o, e.value])) })); if (!v) return;
+  if (String(v.b) !== store.fbaud || !!store.hot !== v.h || store.hotb !== v.hb) { store.fbaud = String(v.b); store.hot = v.h; store.hotb = v.hb; save(); } if (v.p) port = v.p; else if (!await choosePort()) return; await closeLink();
+  flashing = true; let cancel = false; const d = $('dlg'); d.innerHTML = `<h2>${title}</h2><p id="fs" role="status">Abriendo el puerto…</p><progress id="fp" max="1" value="0"></progress><div class="a"><button id="fc">Cancelar</button></div>`; d.onclose = () => { if (!d.open) cancel = true; }; $('fc').onclick = () => { cancel = true; if (!flashing) d.close(); }; d.showModal();
+  let tr = new STC51.WebSerial(port); const say = t => { const e = $('fs'); if (e) e.textContent = t; }; bt('out');
+  try { if (v.h) { say('Enviando la orden de salto al cargador…'); await tr.open(v.hb); await tr.write(Uint8Array.from(STC51.ORDER, c => c.charCodeAt(0))); await tr.sleep(STC51.ORDER.length * 11000 / v.hb + 60); await tr.close(); tr = new STC51.WebSerial(port); } await tr.open(v.b); const t = await job(new STC51.Stc89(tr, { hot: v.h, status: say, progress: p => { const e = $('fp'); if (e) e.value = p; }, cancelled: () => cancel }, v.b), v.x); say(t); log(t, 'g'); msg(t); }
   catch (e) { const t = /open|Failed/.test(e.message) && e.name !== 'Error' ? 'No se pudo abrir el puerto. Cierre otros programas que lo usen' : e.message; say(t); log(title + ': ' + t, 'e'); msg(t, 1); }
   finally { await tr.close(); flashing = false; const b = $('fc'); if (b) { b.textContent = 'Cerrar'; b.focus(); } }
 }
 async function flash(hex) { // hex: {name, code, last} para grabar un archivo .hex ya compilado
-  if (!hex && !/STC89/.test(P.device)) return void ask('Grabar por USB', `<p>La grabación directa está disponible para STC89C5xRC, y el proyecto usa <b>${esc(P.device)}</b>. Cambie el dispositivo en Opciones, o guarde el HEX y use el programador de su chip.</p>`, 'Entendido', null, '');
+  if (!hex && !/^STC(89|90)/.test(P.device)) return void ask('Grabar por USB', `<p>La grabación directa está disponible para STC89C5xRC, y el proyecto usa <b>${esc(P.device)}</b>. Cambie el dispositivo en Opciones, o guarde el HEX y use el programador de su chip.</p>`, 'Entendido', null, '');
   if ('serial' in navigator && !hex && !ready()) return; const bin = 'serial' in navigator ? hex ? hex.code.slice(0, hex.last + 1) : res.link.code.slice(0, res.link.last + 1) : [];
   return chip({ head: 'Grabar el STC89C52 por USB', title: 'Grabando', ok: 'Grabar', note: `<p>Se sustituirá el programa que haya en el chip por ${hex ? `<b>${esc(hex.name)}</b>` : 'este'} (${bin.length} bytes). Las opciones de configuración del chip no se modifican.</p>`, job: async p => {
     const i = await p.program(bin), t = `Grabación correcta: ${bin.length} bytes en ${i.model} (${(i.clock / 1e6).toFixed(2)} MHz)`; if (!hex && Math.abs(i.clock - P.fosc) / P.fosc > .03) log(`El cristal de la placa parece ser de ${(i.clock / 1e6).toFixed(2)} MHz, pero el proyecto indica ${(P.fosc / 1e6).toFixed(4)} MHz: ajústelo en Opciones`, 'w'); return t + '. El programa ya se está ejecutando en la placa.'; } });
@@ -5203,9 +6728,9 @@ $('file').onchange = async e => {
   const pj = fs.find(f => /\.8051\.json$|\.json$/i.test(f.name));
   if (pj) { try { const o = JSON.parse(await pj.text()); const l = o && Array.isArray(o.projects) ? o.projects : [o]; if (!l.length || l.some(o => !o || !o.files || typeof o.files !== 'object' || !Object.keys(o.files).length || Object.values(o.files).some(x => typeof x !== 'string'))) throw 0; let n;
     for (const o of l) { const p = mkPrj(o.files, o.board, BUILD51.DEVICES[o.device] ? o.device : undefined); for (const k of ['fosc', 'model', 'define', 'sig', 'watch']) if (o[k] !== undefined) p[k] = o[k]; if (Array.isArray(p.watch)) p.watch = p.watch.filter(x => typeof x === 'string'); if (typeof p.sig !== 'string') delete p.sig; fixPrj(p); n = uniqName(String(o.name || pj.name.replace(/(\.8051)?\.json$/i, ''))); store.projects[n] = p; save(n); } setPrj(n); msg(l.length > 1 ? `${l.length} proyectos importados` : 'Proyecto importado'); } catch (x) { msg('El archivo no es un proyecto válido', 1); } return; }
-  const ok = fs.filter(f => /\.(c|h|a51|asm|inc|src|s|txt)$/i.test(f.name)); if (!ok.length) return msg('Se admiten archivos .c, .h, .a51, .asm e .inc, proyectos .uvproj o exportados (.json), y .hex para grabar o depurar', 1);
+  const ok = fs.filter(f => /\.(c|h|a51|asm|inc|src|s|txt|obj|lib)$/i.test(f.name)); if (!ok.length) return msg('Se admiten archivos .c, .h, .a51, .asm, .inc, .obj y .lib, proyectos .uvproj o exportados (.json), y .hex para grabar o depurar', 1);
   const dup = ok.filter(f => P.files[f.name] !== undefined).map(f => f.name); if (dup.length && !await ask('Reemplazar archivos', `<p>Ya existen en el proyecto: <b>${esc(dup.join(', '))}</b>. ¿Reemplazarlos?</p>`, 'Reemplazar')) return;
-  stopDbg(); for (const f of ok) { const b = await f.arrayBuffer(); let t = new TextDecoder().decode(b); if (t.includes('\uFFFD')) t = new TextDecoder('windows-1252').decode(b); P.files[f.name] = t.replace(/\r\n?/g, '\n'); } KEIL51.spanish(P.files); touch(); P.cur = ok[0].name; refresh(); msg(`${ok.length} archivo(s) importado(s)`);
+  const nw = {}; for (const f of ok) try { nw[f.name] = KEIL51.read(f.name, await f.arrayBuffer()); } catch (x) { return msg(`${f.name}: ${x.message}`, 1); } stopDbg(); Object.assign(P.files, nw); KEIL51.spanish(P.files); touch(); P.cur = ok[0].name; refresh(); msg(`${ok.length} archivo(s) importado(s)`);
 };
 // proyectos de Keil: el navegador solo puede leer los .c vecinos si se le da la carpeta
 async function walkDir(h, pre, out, depth) { for await (const [n, x] of h.entries()) { if (out.length > 4000) return; if (x.kind === 'directory') { if (depth < 6 && !/^(\.|node_modules$)/.test(n)) await walkDir(x, pre + n + '/', out, depth + 1); } else if (KEIL51.WANT.test(n)) out.push([pre + n, await x.getFile()]); } }
@@ -5214,7 +6739,7 @@ $('bkeil').onclick = async () => {
   keilFiles(fs.filter(f => KEIL51.WANT.test(f.name)).map(f => [f.webkitRelativePath.split('/').slice(1).join('/') || f.name, f]), null, fs.some(f => f.webkitRelativePath));
 };
 async function keilFiles(list, want, dir, prev) { // list: [[ruta relativa, File]]; prev: textos ya leídos
-  const T = { ...prev }; for (const [n, f] of list) if (f.size < 2e6 && KEIL51.WANT.test(n)) T[n] = KEIL51.decode(await f.arrayBuffer());
+  const T = { ...prev }; for (const [n, f] of list) if (f.size < 2e6 && KEIL51.WANT.test(n)) try { T[n] = KEIL51.read(n, await f.arrayBuffer()); } catch (e) { } // un .obj ajeno a Keil
   let ps = KEIL51.projects(T); if (!ps.length) return void ask('Abrir proyecto de Keil', '<p>En esa carpeta no hay ningún proyecto <b>.uvproj</b> ni <b>.Uv2</b>. Elija la carpeta que contiene el proyecto.</p>', 'Entendido', null, '');
   if (want) { const w = ps.filter(p => p.split('/').pop() === want); if (w.length) ps = w; }
   let p = ps[0]; if (ps.length > 1) { p = await ask('Abrir proyecto de Keil', `<div class="f"><label for="q1">Proyecto</label><select id="q1">${ps.map(x => `<option>${esc(x)}</option>`).join('')}</select></div>`, 'Abrir', () => $('q1').value); if (!p) return; }
@@ -5581,8 +7106,10 @@ X.help = () => big(ask('Guía rápida', `<div class="scr" style="padding:10px 14
 <p><b>Aprender.</b> Un curso breve con programas listos para simular y un test de repaso.</p>
 <p><b>Terminal.</b> En la simulación o con la placa real (<b>Conectar placa</b>). La vista Gráfica dibuja los números recibidos: uno por línea, o varios separados por comas.</p>
 <p><b>Placa virtual.</b> Al final del panel derecho se conectan más componentes. Los proyectos nuevos usan el cableado de su placa; <b>Usar mi placa</b> lo aplica al proyecto abierto y <b>Guardar como mía</b> lo cambia.</p>
-<p><b>Compilador de C.</b> sbit, sfr, bit, code/data/idata/xdata/bdata, interrupt, using, _at_, #pragma asm, float, estructuras, campos de bits, punteros a función y la biblioteca habitual (stdio, string, stdlib, math, ctype, intrins, absacc, stdarg). Registros propios del STC: <code>#include &lt;STC89C5xRC.H&gt;</code>. No admite arrays de bits. Los retardos con bucles <code>for</code> vacíos duran casi lo mismo que con Keil; para tiempos exactos use un temporizador o el generador de retardos.</p>
-<p><b>Proyectos de Keil.</b> Elija la carpeta que contiene el .uvproj, o arrástrela a la ventana. Se abre una copia: los originales no cambian.</p>
+<p><b>Compilador de C.</b> sbit, sfr, bit, code/data/idata/xdata/bdata, interrupt, using, _at_, #pragma asm, float, estructuras, campos de bits, punteros a función y la biblioteca habitual (stdio, string, stdlib, math, ctype, intrins, absacc, stdarg). Registros propios del STC: <code>#include &lt;STC89C5xRC.H&gt;</code>. No admite arrays de bits. Con <code>#include &lt;rtx51tny.h&gt;</code> y <code>_task_</code> puede repartir el trabajo en tareas, como en RTX51 Tiny. Los retardos con bucles <code>for</code> vacíos duran casi lo mismo que con Keil; para tiempos exactos use un temporizador o el generador de retardos.</p>
+<p><b>Proyectos de Keil.</b> Elija la carpeta que contiene el .uvproj, o arrástrela a la ventana. Se abre una copia: los originales no cambian. También se admiten objetos y bibliotecas ya compilados (.OBJ y .LIB): impórtelos y llame a sus funciones desde C.</p>
+<p><b>Herramientas.</b> Calculadoras de temporizadores, baudios y retardos, y generadores de caracteres, dibujos, imágenes y melodías que insertan el código hecho.</p>
+<p><b>Grabar sin apagar.</b> En el menú Grabar, «Preparar un programa para grabar sin apagar» da la rutina que hay que añadir al programa. Después, marque «Sin apagar la placa» al grabar.</p>
 <p><b>Copias.</b> Los proyectos se guardan solos en este navegador. Use Exportar, o Guardar en una carpeta, para tener una copia en su disco.</p></div>`, 'Cerrar', null, ''));
 Object.assign(I, { MENU, drawNav, big, choose, tool, copy, sl, setT, env, needDbg, isA, isC, symbols, clean, tools: T, evalShow: show, points });
 applyFont(); applySz(); I.buildBoard();
@@ -5698,6 +7225,69 @@ I.MENU[2][1] = (f => () => { const m = f(), k = m.findIndex(x => x && x[0] === '
 I.MENU.splice(I.MENU.length - 1, 0, ['Aprender', () => [['Curso del 8051…', '', course], ['Test de repaso…', '', quiz], 0, ...EJEMPLOS.filter(e => e.cat === 'Ensamblador').map(e => ['Ejemplo: ' + e.name, '', () => openEx(e.name)])]]); I.drawNav();
 Object.assign(I, { course, lesson, quiz, versions, saveVer, toKeil, macros, sendFile, openEx });
 decForm(); I.buildBoard(); I.bt(I.btab);
+})();
+</script>
+<script>
+/* Componentes de disp3, conversor de imágenes, melodías, grabación sin apagar y placas preparadas */
+(function () {
+'use strict';
+const I = window.IDE, { X, $, esc, msg, sl, setT } = I, U = UTIL3;
+Object.assign(X.names, { dcm: 'Motor con sensor de vueltas', dac: 'Convertidor DAC con osciloscopio' });
+const num = (k, f, v, a, b) => `<input type="number" data-c="${k}.${f}" min="${a}" max="${b}" value="${v}" style="width:6em">`;
+Object.assign(X.body, {
+  dcm: (b, { bs, pinIn }) => `<div style="display:flex;gap:12px;align-items:center"><svg width="64" height="64" viewBox="-32 -32 64 64" role="img" aria-label="Eje del motor"><circle r="29" fill="none" stroke="currentColor" opacity=".4" stroke-width="2"/><g id="dcg"><circle r="5" fill="var(--acc)"/><path d="M0 0V-24" stroke="var(--acc)" stroke-width="5"/></g></svg><div class="mono" id="dct" style="white-space:pre-line"></div></div><div class="cfg">Señal ${pinIn('dcm.pin', b.pin)} ${bs('dcm', 'low', b.low, 'Activa en bajo', 'Activa en alto')} Sentido ${pinIn('dcm.dir', b.dir)} Sensor ${pinIn('dcm.sen', b.sen)}</div><div class="cfg">Máximo ${num('dcm', 'rpm', b.rpm, 60, 20000)} rpm, ${num('dcm', 'ppr', b.ppr, 1, 100)} pulsos por vuelta</div>`,
+  dac: (b, { ps }) => `<canvas id="dcv" width="520" height="200" style="width:100%"></canvas><div class="mono" id="dci"></div><div class="cfg">Datos ${ps('dac', 'port', b.port, I.P.board.hc.on)} Ventana ${num('dac', 'ms', b.ms, 1, 1000)} ms</div>`
+});
+const dev0 = X.dev; X.dev = s => {
+  dev0(s); const B = I.board, D = B ? B.dev : {}, b = I.P.board;
+  if ($('dct')) { const d = D.dcm; $('dcg').setAttribute('transform', `rotate(${d ? d.ang * 360 % 360 : 0})`); setT('dct', d ? `${Math.round(Math.abs(d.w) * 60)} rpm${d.w < -.05 ? ' (inverso)' : ''}\n${Math.floor(Math.abs(d.ang))} vueltas\n${Math.abs(d.n)} pulsos` : 'Inicie la depuración'); }
+  const c = $('dcv'); if (c) { const g = c.getContext('2d'), W = c.width, H = c.height; g.fillStyle = '#07150d'; g.fillRect(0, 0, W, H); g.strokeStyle = '#1d4a31'; g.lineWidth = 1; g.beginPath(); for (let i = 0; i <= 10; i++) { g.moveTo(i * W / 10, 0); g.lineTo(i * W / 10, H); } for (let i = 0; i <= 5; i++) { g.moveTo(0, i * H / 5); g.lineTo(W, i * H / 5); } g.stroke();
+    if (D.dac) { const v = D.dac.view(I.cpu, b.dac.ms, W); g.strokeStyle = '#5dffa0'; g.lineWidth = 2; g.beginPath(); let on = 0; v.o.forEach((q, x) => { if (q === null) return; const y = H - 6 - q * (H - 12) / 255; if (on) g.lineTo(x, y); else g.moveTo(x, y); on = 1; }); g.stroke(); const V = q => (q * 5 / 256).toFixed(2); setT('dci', `${V(v.mn)} a ${V(v.mx)} V${v.hz ? `, ${v.hz < 1000 ? v.hz.toFixed(1) + ' Hz' : (v.hz / 1000).toFixed(2) + ' kHz'}` : ''}`); } else setT('dci', 'Inicie la depuración'); }
+};
+
+// ================= imágenes y texto =================
+const isA = () => /\.(a51|asm|inc|s|src)$/i.test(I.shown || '');
+function image() {
+  let bmp = null; const sz = [['128x64', 'OLED o LCD 12864'], ['84x48', 'Nokia 5110'], ['64x32', ''], ['32x32', ''], ['16x16', ''], ['8x8', 'matriz de LED']];
+  const t = I.tool('Imágenes y texto a bytes', `<div class="two"><div><canvas id="ic" style="width:256px;border:1px solid var(--line);image-rendering:pixelated;background:#fff"></canvas></div><div style="flex:1;min-width:280px"><div class="f"><label for="if">Imagen</label><input type="file" id="if" accept="image/*"><label for="it">o texto</label><input type="text" id="it" maxlength="60" value="Hola"><label for="iz">Tamaño</label><span><select id="iz">${sz.map(([a, b]) => `<option value="${a}">${a}${b ? '  ' + b : ''}</option>`).join('')}<option value="">Otro…</option></select> <input type="number" id="iw" min="1" max="256" value="128" aria-label="Ancho" style="width:5em"> x <input type="number" id="ih" min="1" max="128" value="64" aria-label="Alto" style="width:5em"></span><label for="iu">Umbral</label><input type="range" id="iu" min="1" max="254" value="128"><label for="io">Orden</label><select id="io"><option value="p">Páginas de 8 filas (SSD1306)</option><option value="r">Por filas (ST7920, matriz)</option><option value="c">Por columnas</option></select><label for="ib">Primer punto</label><select id="ib"><option value="">en el bit 0</option><option value="1">en el bit 7</option></select><label for="in">Nombre</label><input type="text" id="in" value="dibujo"></div><p><label><input type="checkbox" id="ii"> Invertir</label> <label><input type="checkbox" id="ia" checked> Mantener la proporción</label></p></div></div>`, () => {
+    const w = Math.round(+$('iw').value), h = Math.round(+$('ih').value); if (!(w > 0 && w <= 256 && h > 0 && h <= 128)) throw new Error('El tamaño máximo es de 256 x 128 puntos');
+    const c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d', { willReadFrequently: true }); g.fillStyle = '#fff'; g.fillRect(0, 0, w, h);
+    if (bmp) { let a = w, b = h; if ($('ia').checked) { const k = Math.min(w / bmp.width, h / bmp.height); a = bmp.width * k; b = bmp.height * k; } g.drawImage(bmp, (w - a) / 2, (h - b) / 2, a, b); }
+    else { const s = $('it').value || ' '; let f = h; g.fillStyle = '#000'; do { g.font = `bold ${f}px sans-serif`; } while (g.measureText(s).width > w && --f > 5); g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(s, w / 2, h / 2 + f * .04); }
+    const d = g.getImageData(0, 0, w, h).data, u = +$('iu').value, p = new Uint8Array(w * h); for (let i = 0; i < p.length; i++) p[i] = d[i * 4] * .3 + d[i * 4 + 1] * .59 + d[i * 4 + 2] * .11 < u ? 1 : 0;
+    const v = $('ic'), k = Math.max(1, Math.floor(256 / w)); v.width = w * k; v.height = h * k; const q = v.getContext('2d'), inv = $('ii').checked; for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { q.fillStyle = p[y * w + x] ^ inv ? '#000' : '#fff'; q.fillRect(x * k, y * k, k, k); }
+    const o = $('io').value, a = U.pack(p, w, h, { page: o === 'p', col: o === 'c', msb: !!$('ib').value, inv }), nm = $('in').value.trim().replace(/\W/g, '_').replace(/^(\d)/, '_$1') || 'dibujo';
+    return { info: `${a.length} bytes de memoria de programa`, code: U.table(nm, a, isA(), `${w} x ${h} puntos, ${{ p: 'páginas de 8 filas', r: 'por filas', c: 'por columnas' }[o]}, primer punto en el bit ${$('ib').value ? 7 : 0}`) }; });
+  $('iz').onchange = () => { const m = $('iz').value.split('x'); if (m[1]) { $('iw').value = m[0]; $('ih').value = m[1]; t.go(); } }; $('io').onchange = () => { $('ib').value = $('io').value === 'r' ? '1' : ''; t.go(); };
+  $('if').onchange = async () => { const f = $('if').files[0]; if (!f) return; try { const u = URL.createObjectURL(f), im = new Image(); im.src = u; await im.decode(); bmp = im; } catch (e) { bmp = null; msg('No se pudo leer la imagen', 1); } if ($('ic')) t.go(); }; $('it').oninput = () => { bmp = null; $('if').value = ''; }; return t.p;
+}
+
+// ================= melodías =================
+let au = null; const stopTune = () => { if (au) { au.close().catch(() => { }); au = null; } };
+function play(m) { stopTune(); au = new AudioContext(); const o = au.createOscillator(), v = au.createGain(); o.type = 'square'; o.connect(v).connect(au.destination); v.gain.value = 0; let t = au.currentTime + .05; for (const n of m.notes) { if (n.hz) { o.frequency.setValueAtTime(n.hz, t); v.gain.setValueAtTime(.05, t); } v.gain.setValueAtTime(0, t + n.ms / 1000 * .92); t += n.ms / 1000; } o.start(); o.stop(t); o.onended = stopTune; }
+function melody() {
+  const b = I.P.board.out, t = I.tool('Generador de melodías', `<div class="f"><label for="ms">Melodía</label><select id="ms">${Object.keys(U.TUNES).map(n => `<option>${n}</option>`).join('')}</select><label for="mt">Partitura</label><textarea id="mt" rows="4" cols="60" spellcheck="false"></textarea><label for="mp">Zumbador</label><input type="text" id="mp" size="5" value="${esc(b.buz || 'P1.5')}"><label for="mf">Cristal (MHz)</label><input type="text" id="mf" inputmode="decimal" value="${I.P.fosc / 1e6}"></div><p class="dim">Formato RTTTL: duración, nota (c d e f g a b, o do re mi…), # si es sostenido, octava y punto. «p» es silencio. Ejemplo: 8g#5.</p><p><button type="button" id="mg">Escuchar</button> <button type="button" id="mq">Parar</button></p>`, () => {
+    const pin = $('mp').value.trim().toUpperCase(), f = parseFloat($('mf').value.replace(',', '.')) * 1e6; if (!/^P[0-3]\.[0-7]$/.test(pin)) throw new Error('Indique el pin con el formato P1.5'); if (!(f >= 1e6 && f <= 48e6)) throw new Error('Cristal no válido'); const m = U.rtttl($('mt').value); if (m.notes.length > 255) throw new Error('El máximo son 255 notas'); return { info: `${m.notes.length} notas, ${(m.notes.reduce((s, n) => s + n.ms, 0) / 1000).toFixed(1)} segundos. Es un programa completo: péguelo en un proyecto vacío.`, code: U.tune(m, f, pin) }; });
+  const set = () => { $('mt').value = U.TUNES[$('ms').value]; t.go(); }; $('ms').onchange = set; set(); $('mg').onclick = () => { try { play(U.rtttl($('mt').value)); } catch (e) { msg(e.message, 1); } }; $('mq').onclick = stopTune; t.p.then(stopTune); return t.p;
+}
+
+// ================= grabación sin apagar =================
+function hotTool() {
+  return I.tool('Grabar sin apagar la placa', `<p>El cargador del STC89C52 solo atiende al arrancar. Si el programa lleva una de estas rutinas, puede saltar al cargador por sí mismo. La primera vez hay que grabarlo apagando la placa, como siempre.</p><div class="f"><label for="hm">Cómo salta</label><select id="hm"><option value="s">Con una orden por USB</option><option value="r">Con el botón de reset de la placa</option></select><label for="hb">Velocidad</label><select id="hb">${[1200, 2400, 4800, 9600, 19200].map(x => `<option${x === 9600 ? ' selected' : ''}>${x}</option>`).join('')}</select><label for="ht">Reloj</label><select id="ht"><option value="2">Timer 2 (deja libre el Timer 1)</option><option value="1">Timer 1</option></select></div><p class="dim">Después, en el diálogo de grabar, marque «Sin apagar la placa» para la orden por USB. Con el botón, pulse Grabar y después reset.</p>`, () => { const s = $('hm').value === 's'; $('hb').disabled = $('ht').disabled = !s; if (isA()) return { info: 'Las rutinas son para programas en C: abra un archivo .c para insertarlas', bad: 1 }; return { info: s ? 'Insértela debajo de los #include y llame a salto_ini() al empezar main()' : 'Insértela debajo de los #include y llame a salto_boton() al empezar main()', code: s ? U.hot(I.P.fosc, +$('hb').value, $('ht').value === '2') : U.hotKey() }; }).p;
+}
+$('dlg').addEventListener('change', e => { if (e.target.id === 'fhot') $('fhb').hidden = !e.target.checked; });
+
+// ================= menús =================
+const preset = n => { const b = I.P.board; for (const k in b) { b[k].on = false; if (k === 'buttons') delete b[k].names; if (DISP51.BOARDS[n][k]) Object.assign(b[k], JSON.parse(JSON.stringify(DISP51.BOARDS[n][k]))); } I.reBoard(); msg(`La placa virtual tiene ahora el cableado de: ${n}`); };
+X.more.Placa = () => Object.keys(DISP51.BOARDS).map(n => [n, '', () => preset(n)]);
+X.more.Grabar = () => [['Preparar un programa para grabar sin apagar…', '', hotTool]];
+const mh = X.more.Herramientas; X.more.Herramientas = () => [['Imágenes y texto a bytes…', '', image], ['Generador de melodías…', '', melody], 0, ...mh()];
+// ================= manual y versión =================
+const VERSION = '1.0', PDF = 'Manual-8051.pdf', WEB = 'https://manursan2027.github.io/8051/';
+const manual = () => { const here = location.protocol === 'file:' ? [`<p><a href="${PDF}" target="_blank">Abrir la copia de este ordenador</a>. Debe estar en la misma carpeta que la aplicación.</p>`, WEB + PDF] : ['', PDF]; return I.ask('Manual de la aplicación', `<p>Guía completa en PDF: uso de la aplicación, introducción al 8051 y sus variantes, programación en C y ensamblador y explicación de todos los ejemplos.</p><p><a id="mdl" class="lnk" href="${here[1]}" download="${PDF}" target="_blank" rel="noopener">Descargar el manual en PDF</a></p>${here[0]}`, 'Cerrar', null, ''); };
+const about = () => I.ask('Acerca de', `<p><b>IDE 8051</b>, versión ${VERSION}</p><p>Editor, compilador de C, ensamblador, simulador y grabador por USB para microcontroladores 8051.</p><p>Incluye ${EJEMPLOS.length} ejemplos y admite ${Object.keys(BUILD51.DEVICES).length} modelos o familias de chips. Los proyectos se guardan solo en este navegador.</p>`, 'Cerrar', null, '');
+X.more.Ayuda = () => [['Manual en PDF…', '', manual], ['Acerca de…', '', about]];
+Object.assign(I, { manual, VERSION }); Object.assign(I.tools, { image, melody, hotTool }); Object.assign(I, { preset }); I.buildBoard(); I.bt(I.btab);
 })();
 </script>
 
