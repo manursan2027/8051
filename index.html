@@ -61,7 +61,7 @@ progress{width:100%}.nodbg .dbg{display:none!important}
 #menu{display:flex;background:var(--bar);padding:0 4px;border-bottom:1px solid var(--line);position:relative;flex:none}#menu>button{border:0;background:none;border-radius:0;padding:4px 10px}#menu>button.on,#menu>button:hover{background:var(--sel)}
 #mpop{position:fixed;z-index:20;background:var(--pane);border:1px solid var(--line);border-radius:0 0 5px 5px;box-shadow:0 6px 18px #0004;padding:4px 0;min-width:260px;max-height:85vh;overflow:auto}#mpop button{display:flex;width:100%;justify-content:space-between;gap:24px;border:0;background:none;border-radius:0;padding:4px 14px;text-align:left}#mpop button:hover:not(:disabled),#mpop button:focus{background:var(--sel);outline:0}#mpop kbd{font:inherit;color:var(--dim)}#mpop hr{border:0;border-top:1px solid var(--line);margin:4px 0}
 .rz{flex:none;z-index:3}.rz.v{width:5px;margin:0 -2px;cursor:col-resize}.rz.h{height:5px;margin:-2px 0;cursor:row-resize}.rz:hover,.rz.on{background:var(--acc)}
-#menu::after{content:"IDE 8051  ·  versión 1.3";margin-left:auto;align-self:center;padding-right:8px;white-space:nowrap;color:var(--dim);font-size:11px}
+#menu::after{content:"IDE 8051  ·  versión 1.4";margin-left:auto;align-self:center;padding-right:8px;white-space:nowrap;color:var(--dim);font-size:11px}
 #gut div.bp.co::before{background:var(--wn)}#gut div.bp.of::before{background:none;border:2px solid var(--er)}#gut div.bm::after{content:"⚑";position:absolute;left:18px;color:var(--acc);font-size:12px}#gut div.pc::after{content:"▶"!important;color:var(--wn)!important}#gut div.cov{box-shadow:inset -4px 0 var(--ok)}#gut div.nco{box-shadow:inset -4px 0 var(--er)}
 #ac{position:absolute;z-index:5;background:var(--pane);border:1px solid var(--line);border-radius:4px;box-shadow:0 4px 12px #0004;font:12px/1.6 var(--mono);max-height:190px;overflow:auto;min-width:170px}#ac div{padding:0 8px;cursor:pointer;white-space:pre}#ac div.on{background:var(--sel)}#ac i{font-style:normal;color:var(--dim);margin-left:12px}
 .brk{position:absolute;pointer-events:none;border:1px solid var(--acc);border-radius:2px}#tip{position:fixed;z-index:9;background:var(--bar);border:1px solid var(--line);border-radius:4px;padding:2px 7px;font:12px/1.5 var(--mono);pointer-events:none;white-space:pre}
@@ -215,30 +215,36 @@ function tokenize(s) {
   }
   return r;
 }
-const BINL = [{ XOR: 1, OR: 1 }, { AND: 1 }, { EQ: 1, NE: 1, LT: 1, LE: 1, GT: 1, GE: 1, '=': 1, '<>': 1, '<': 1, '<=': 1, '>': 1, '>=': 1 }, { SHL: 1, SHR: 1 }, { '+': 1, '-': 1 }, { '*': 1, '/': 1, MOD: 1 }];
+// Precedencia de A51, de menor a mayor: comparaciones, lógicas, desplazamientos, suma, producto, signo, NOT/HIGH/LOW
+const BINL = [{ EQ: 1, NE: 1, LT: 1, LE: 1, GT: 1, GE: 1, LTE: 1, GTE: 1, '=': 1, '<>': 1, '<': 1, '<=': 1, '>': 1, '>=': 1 }, { AND: 1, OR: 1, XOR: 1 }, { SHL: 1, SHR: 1 }, { '+': 1, '-': 1 }, { '*': 1, '/': 1, MOD: 1 }];
+// Precedencia de C para los #if
+const BINC = [{ LOR: 1 }, { LAND: 1 }, { OR: 1 }, { XOR: 1 }, { AND: 1 }, { EQ: 1, NE: 1, '=': 1, '<>': 1 }, { '<': 1, '<=': 1, '>': 1, '>=': 1 }, { SHL: 1, SHR: 1 }, { '+': 1, '-': 1 }, { '*': 1, '/': 1, MOD: 1 }];
+const cexpr = a => a.replace(/&&/g, ' LAND ').replace(/\|\|/g, ' LOR ').replace(/==/g, ' EQ ').replace(/!=/g, ' NE ').replace(/!/g, ' LNOT ').replace(/<</g, ' SHL ').replace(/>>/g, ' SHR ').replace(/&/g, ' AND ').replace(/\|/g, ' OR ').replace(/~/g, ' NOT ').replace(/%/g, ' MOD ');
 function bitAddr(b, n) {
   if (n < 0 || n > 7) throw new AsmErr('número de bit fuera de 0..7');
   if (b >= 0x20 && b <= 0x2F) return (b - 0x20) * 8 + n;
   if (b >= 0x80 && b <= 0xFF && !(b & 7)) return b + n;
   throw new AsmErr(`la dirección ${hxa(b, 2)} no es direccionable por bits`);
 }
-function evalTok(tk, look, pc) {
-  let i = 0;
+// tab: tabla de precedencias. La clase del resultado (code, data, bit… o '' si es un número) queda en evalTok.cls
+function evalTok(tk, look, pc, tab) {
+  let i = 0, cl = ''; const T = tab || BINL, yes = tab ? 1 : 0xFFFF;
   const pk = () => { const t = tk[i]; return t ? (t.t === 'i' ? t.u : t.t === 'o' ? t.v : null) : null; };
   function lvl(l) {
-    if (l === BINL.length) return un();
+    if (l === T.length) return un();
     let a = lvl(l + 1), o;
-    while ((o = pk()) && BINL[l][o]) {
-      i++; const b = lvl(l + 1);
+    while ((o = pk()) && T[l][o]) {
+      const ca = cl; i++; const b = lvl(l + 1); cl = (o === '+' || o === '-') && !(ca && cl) ? ca || cl : '';
       switch (o) {
         case '+': a += b; break; case '-': a -= b; break; case '*': a *= b; break;
         case '/': if (!b) { if (look.soft) { a = 0; break; } throw new AsmErr('división por cero'); } a = Math.trunc(a / b); break;
         case 'MOD': if (!b) { if (look.soft) { a = 0; break; } throw new AsmErr('división por cero'); } a %= b; break;
         case 'SHL': a = (a << b) & 0xFFFF; break; case 'SHR': a = (a & 0xFFFF) >>> b; break;
         case 'AND': a &= b; break; case 'OR': a |= b; break; case 'XOR': a ^= b; break;
-        case 'EQ': case '=': a = a === b ? 0xFFFF : 0; break; case 'NE': case '<>': a = a !== b ? 0xFFFF : 0; break;
-        case 'LT': case '<': a = a < b ? 0xFFFF : 0; break; case 'LE': case '<=': a = a <= b ? 0xFFFF : 0; break;
-        case 'GT': case '>': a = a > b ? 0xFFFF : 0; break; case 'GE': case '>=': a = a >= b ? 0xFFFF : 0; break;
+        case 'EQ': case '=': a = a === b ? yes : 0; break; case 'NE': case '<>': a = a !== b ? yes : 0; break;
+        case 'LT': case '<': a = a < b ? yes : 0; break; case 'LE': case 'LTE': case '<=': a = a <= b ? yes : 0; break;
+        case 'GT': case '>': a = a > b ? yes : 0; break; case 'GE': case 'GTE': case '>=': a = a >= b ? yes : 0; break;
+        case 'LAND': a = a && b ? 1 : 0; break; case 'LOR': a = a || b ? 1 : 0; break;
       }
     }
     return a;
@@ -247,26 +253,27 @@ function evalTok(tk, look, pc) {
     const o = pk();
     if (o === '-') { i++; return -un(); }
     if (o === '+') { i++; return un(); }
-    if (o === 'NOT') { i++; return ~un() & 0xFFFF; }
-    if (o === 'HIGH') { i++; return (un() >> 8) & 255; }
-    if (o === 'LOW') { i++; return un() & 255; }
+    if (o === 'NOT') { i++; const v = T === BINM ? lvl(1) : un(); return T === BINM && (v === 0 || v === 1) ? 1 - v : ~v & 0xFFFF; }
+    if (o === 'LNOT') { i++; return un() ? 0 : 1; }
+    if (o === 'HIGH' || o === 'BYTE1') { i++; const v = un() >> 8 & 255; cl = ''; return v; }
+    if (o === 'LOW' || o === 'BYTE0') { i++; const v = un() & 255; cl = ''; return v; }
     let v = prim();
-    while (pk() === '.') { i++; const b = prim(); v = look.soft && !(v >= 0x20 && v < 256) ? 0 : bitAddr(v, b); }
+    while (pk() === '.') { i++; if (cl && cl !== 'data' && !look.soft && !look.cs) throw new AsmErr(`la base de una dirección de bit debe ser de DATA, no de ${cl.toUpperCase()}`); const b = prim(); cl = 'bit'; v = look.soft && !(v >= 0x20 && v < 256) ? 0 : bitAddr(v, b); }
     return v;
   }
   function prim() {
     const t = tk[i++];
-    if (!t) throw new AsmErr('expresión incompleta');
+    if (!t) throw new AsmErr('expresión incompleta'); cl = '';
     if (t.t === 'n') return t.v;
     if (t.t === 's') { if (!t.v.length || t.v.length > 2) throw new AsmErr('cadena no válida en la expresión'); return t.v.length === 1 ? t.v.charCodeAt(0) & 255 : (t.v.charCodeAt(0) & 255) << 8 | t.v.charCodeAt(1) & 255; }
-    if (t.t === 'i') return look(t.v);
-    if (t.v === '$') return pc;
+    if (t.t === 'i') { look.cls = ''; const v = look(t.v); cl = look.cls; return v; }
+    if (t.v === '$') { cl = look.here || ''; return pc; }
     if (t.v === '(') { const v = lvl(0); if (pk() !== ')') throw new AsmErr('falta un paréntesis de cierre'); i++; return v; }
     throw new AsmErr(`símbolo inesperado "${t.v}"`);
   }
   const v = lvl(0);
   if (i < tk.length) throw new AsmErr(`texto sobrante en la expresión: "${tk[i].v}"`);
-  return v;
+  evalTok.cls = cl; return v;
 }
 
 // ---------- análisis de líneas ----------
@@ -328,12 +335,180 @@ function classify(a) {
 }
 const matchOp = (p, c) => p === c.k || (c.k === '#' && (p === '#8' || p === '#16')) || (c.k === 'e' && (p === 'dir' || p === 'bit' || p === 'rel' || p === 'a16' || p === 'a11'));
 // Controles de A51 y de otros ensambladores que no cambian el código (listados, símbolos, impresión)
-const CTRL = /^(?:MOD\w+|MO|DATE|DA|TITLE|TT|EJECT|EJ|SAVE|SA|RESTORE|RS|PAGELENGTH|PL|PAGEWIDTH|PW|REGUSE|RU|INCDIR|ID|GENONLY|GO|(?:NO)?(?:MOD\w*|MO|DEBUG|DB|ERRORPRINT|EP|GEN|GE|LIST|LI|MACRO|MR|MPL|LINES|LN|SYMBOLS|SB|SYMLIST|SL|OBJECT|OJ|PAGING|PI|PRINT|PR|REGISTERBANK|RB|XREF|XR|COND|CASE|AMAKE|TABS|BUILTIN|ASM51|INTR))$/;
+const CTRL = /^(?:MOD\w+|MO|DATE|DA|TITLE|TT|EJECT|EJ|SAVE|SA|RESTORE|RS|PAGELENGTH|PL|PAGEWIDTH|PW|REGUSE|RU|INCDIR|ID|WORKFILES|WF|GENONLY|GO|(?:NO)?(?:MOD\w*|MO|DEBUG|DB|ERRORPRINT|EP|GEN|GE|LIST|LI|MACRO|MR|MPL|LINES|LN|SYMBOLS|SB|SYMLIST|SL|OBJECT|OJ|PAGING|PI|PRINT|PR|REGISTERBANK|RB|XREF|XR|COND|CASE|AMAKE|TABS|BUILTIN|ASM51|INTR))$/;
 const LIM = { code: 65536, xdata: 65536, data: 128, bit: 128 }, PRESU = 200000; // PRESU: líneas que pueden generar macros y REPT
 // Cabeceras de registros cuyo contenido ya está incorporado
 const HEAD = /^(?:(?:reg|regx)(?:51|52|54|55|51f|320)|reg_?5[12]|805[12]|803[12]|at89[xcs]5[12]|at89c[124]051|at89c55|stc|stc(?:89|90)|stc(?:89|90)c5(?:x|1|2|xrc|1rc|2rc|xrc_rdp|xrc_rd\+?|1rc_rd_plus|1rc_rdp))\.(?:inc|h)$/i;
+const KIND = { dir: 'data', bit: 'bit', '/bit': 'bit', rel: 'code', a16: 'code', a11: 'code' }, KNAME = { data: 'de datos directa (DATA)', bit: 'de bit (BIT)', code: 'de código (CODE)' };
+const CLASS = { NUM: '', NUMBER: '', CODE: 'code', DATA: 'data', IDATA: 'idata', XDATA: 'xdata', BIT: 'bit', CONST: 'code' }, clsOf = t => t === 'num' ? '' : t === 'bdata' ? 'data' : t;
+// Tipos de reubicación de SEGMENT y espacios en los que se admiten
+const RELOC = { UNIT: /./, BITADDRESSABLE: /^data$/, PAGE: /^(code|xdata)$/, INPAGE: /^(code|xdata)$/, INBLOCK: /^code$/, INSEG: /^code$/, OVERLAYABLE: /./, BYTE: /./, BLOCK: /^code$/ };
 const rel16 = (t, next) => (t - next + 0x8000 & 0xFFFF) - 0x8000; // el contador de programa da la vuelta en FFFFH
 const INV = { 0x60: 0x70, 0x70: 0x60, 0x40: 0x50, 0x50: 0x40, 0x20: 0x30, 0x30: 0x20 };
+
+// ---------- MPL: lenguaje de macros de Intel y Keil ($MPL). Sustituye texto antes de ensamblar ----------
+const MPLUSE = /^[^;'\n]*%\*?(?:DEFINE|SET|IF|REPEAT|WHILE|EVAL|METACHAR|LEN|SUBSTR)\s*\(/im, MPLCTL = /^\s*\$.*\bMPL\b/im, MPLID = /[A-Za-z_?][\w?]*/y;
+const MPLFN = new Set(['DEFINE', 'SET', 'EVAL', 'IF', 'WHILE', 'REPEAT', 'EXIT', 'LEN', 'SUBSTR', 'MATCH', 'EQS', 'NES', 'LTS', 'LES', 'GTS', 'GES', 'METACHAR', 'IN', 'OUT']);
+const BINM = [{ AND: 1, OR: 1, XOR: 1 }, { EQ: 1, NE: 1, LT: 1, LE: 1, GT: 1, GE: 1, '=': 1, '<>': 1, '<': 1, '<=': 1, '>': 1, '>=': 1 }, { '+': 1, '-': 1 }, { '*': 1, '/': 1, MOD: 1, SHL: 1, SHR: 1 }];
+/* Devuelve las líneas ya expandidas, cada una con el archivo y la línea de origen; find(nombre) da el texto de un archivo incluido */
+function mpl(text, file, find) {
+  const G = new Map(), limit = Date.now() + 8000, out = [], errors = []; let meta = '%', local = 0, size = 0, depth = 0;
+  class Exit extends Error {}
+  const fail = m => { throw new AsmErr('MPL: ' + m); };
+  const spend = n => { size += n; if (size > 4e6 || Date.now() > limit) fail('la expansión no termina o es demasiado larga'); };
+  const id = (s, i) => { MPLID.lastIndex = i; const m = MPLID.exec(s); return m && m[0]; };
+  const ws = (s, i) => { while (/\s/.test(s[i] || '')) i++; return i; };
+  // Texto entre paréntesis equilibrados que empieza en i; devuelve [contenido, posición siguiente]
+  function bal(s, i, who) {
+    i = ws(s, i); if (s[i] !== '(') fail(`falta "(" en %${who}`);
+    let d = 0; const a = i + 1;
+    for (; i < s.length; i++) {
+      if (s[i] === meta && /\d/.test(s[i + 1] || '')) { i += 1 + +s[i + 1]; continue; }
+      if (s[i] === meta && s[i + 1] === "'") { while (++i + 1 < s.length && s[i + 1] !== "'" && s[i + 1] !== '\n'); i++; continue; }
+      if (s[i] === '(') d++; else if (s[i] === ')' && !--d) return [s.slice(a, i), i + 1];
+    }
+    return fail(`falta ")" en %${who}`);
+  }
+  const split = s => { // comas del nivel exterior
+    const r = []; let d = 0, c = '';
+    for (let i = 0; i < s.length; i++) {
+      if (s[i] === meta && /\d/.test(s[i + 1] || '')) { const n = 2 + +s[i + 1]; c += s.substr(i, n); i += n - 1; continue; }
+      if (s[i] === '(') d++; if (s[i] === ')') d--;
+      if (s[i] === ',' && !d) { r.push(c); c = ''; } else c += s[i];
+    }
+    r.push(c); return r;
+  };
+  const num = (raw, fr) => {
+    const t = exp(raw, fr).trim(); if (!t) fail('expresión vacía');
+    const v = evalTok(tokenize(t), n => fail(`"${n}" no es un número; MPL no conoce los símbolos del programa`), 0, BINM); return v << 16 >> 16;
+  };
+  // Descripción de una macro: nombre y patrón (paréntesis y comas, o delimitadores propios)
+  function pattern(s) {
+    let i = ws(s, 0); const name = id(s, i); if (!name) fail('falta el nombre de la macro'); i += name.length;
+    const items = []; let lit = '';
+    const flush = () => { if (lit) { items.push({ d: lit }); lit = ''; } };
+    while (i < s.length) {
+      if (/\s/.test(s[i])) { const j = ws(s, i); if (j < s.length && !lit && s[j] !== '(' && s[j] !== ',' && s[j] !== ')' && s[j] !== '@' && s[j] !== meta) items.push({ b: 1 }); i = j; continue; }
+      if (s[i] === '@' && id(s, i + 1)) { flush(); const n = id(s, i + 1); items.push({ w: n.toUpperCase() }); i += 1 + n.length; continue; }
+      if (s[i] === meta && s[i + 1] === '(') { const [t, e] = bal(s, i + 1, 'DEFINE'); lit += t; i = e; continue; }
+      if (s[i] === meta && /\d/.test(s[i + 1] || '')) { lit += s.substr(i + 2, +s[i + 1]); i += 2 + +s[i + 1]; continue; }
+      const p = id(s, i); if (p) { flush(); items.push({ p: p.toUpperCase() }); i += p.length; continue; }
+      lit += s[i++]; if (/[(),]/.test(lit)) flush();
+    }
+    flush(); while (items.length && items[items.length - 1].b) items.pop();
+    return { name: name.toUpperCase(), items };
+  }
+  function args(m, s, i, fr) { // lee los argumentos de una llamada según el patrón
+    const env = new Map(), it = m.items; let k = 0;
+    if (it.length && it[0].d === '(' && it[it.length - 1].d === ')' && it.slice(1, -1).every((x, j) => j % 2 ? x.d === ',' : x.p)) {
+      const [t, e] = bal(s, i, m.name), a = split(t), ps = it.filter(x => x.p);
+      if (a.length > ps.length) fail(`%${m.name} admite ${ps.length} argumento(s) y se le dan ${a.length}`);
+      ps.forEach((x, j) => env.set(x.p, exp(a[j] === undefined ? '' : a[j].trim(), fr))); return [env, e];
+    }
+    for (; k < it.length; k++) {
+      const x = it[k];
+      if (x.b) { i = ws(s, i); continue; }
+      if (x.d !== undefined) { if (!s.startsWith(x.d, i)) i = ws(s, i); if (!s.startsWith(x.d, i)) fail(`la llamada a %${m.name} no lleva el delimitador "${x.d}"`); i += x.d.length; continue; }
+      if (x.w) { i = ws(s, i); const n = id(s, i); if (!n || n.toUpperCase() !== x.w) fail(`la llamada a %${m.name} no lleva la palabra ${x.w}`); i += n.length; continue; }
+      const nx = it[k + 1]; let d = 0, a = i = nx && nx.d ? i : ws(s, i);
+      for (; i < s.length; i++) {
+        if (!d && (nx && nx.d ? s.startsWith(nx.d, i) : /\s/.test(s[i]))) break;
+        if (s[i] === '(') d++; else if (s[i] === ')') { if (!d) break; d--; }
+      }
+      env.set(x.p, exp(s.slice(a, i).trim(), fr));
+    }
+    return [env, i];
+  }
+  // Resuelve la llamada que empieza en s[i] === meta; devuelve [texto, posición siguiente]
+  function call(s, i, fr) {
+    let j = i + 1; const ch = s[j] || '';
+    if (/\d/.test(ch)) return [s.substr(j + 1, +ch), j + 1 + +ch];
+    if (ch === "'") { let e = j + 1; while (e < s.length && s[e] !== "'" && s[e] !== '\n') e++; return ['', Math.min(e + 1, s.length)]; }
+    if (ch === '(') { const [t, e] = bal(s, j, '('); return [exp(t, fr, true), e]; }
+    const star = ch === '*'; if (star) j++;
+    const nm = id(s, j); if (!nm) return [meta, i + 1];
+    const u = nm.toUpperCase(); j += nm.length;
+    for (let f = fr; f; f = f.up) if (f.env.has(u)) return [f.env.get(u), j];
+    if (!MPLFN.has(u)) {
+      const m = G.get(u); if (!m) fail(`macro no definida: %${nm}`);
+      if (m.val !== undefined) return [m.val, j];
+      const [env, e] = args(m, s, j, fr); for (const l of m.loc) env.set(l, l + local++);
+      if (++depth > 60) fail(`demasiados niveles de llamada en %${nm}`);
+      let t = ''; try { t = exp(m.body, { env }); } catch (x) { if (!(x instanceof Exit)) throw x; t = x.part; } finally { depth--; }
+      return [t, e];
+    }
+    const par = who => { const r = bal(s, j, who || u); j = r[1]; return r[0]; }, two = () => { const a = split(par()); if (a.length !== 2) fail(`%${u} necesita dos argumentos`); return a.map(x => exp(x, fr).trim()); };
+    const word = w => { const k = ws(s, j), n = id(s, k); if (n && n.toUpperCase() === w) { j = k + n.length; return true; } return false; };
+    switch (u) {
+      case 'DEFINE': {
+        const m = pattern(par()); m.loc = []; if (MPLFN.has(m.name)) fail(`%${m.name} es una función y no se puede redefinir`);
+        if (word('LOCAL')) for (;;) { let k = ws(s, j); if (s[k] === ',') k = ws(s, k + 1); const n = id(s, k); if (!n) { j = k; break; } m.loc.push(n.toUpperCase()); j = k + n.length; }
+        const b = par(); m.body = star || m.items.length || m.loc.length ? b : exp(b, fr); G.set(m.name, m); return ['', j];
+      }
+      case 'SET': { const t = par(), k = t.indexOf(','), n = id(t, ws(t, 0)); if (k < 0 || !n) fail('%SET necesita un nombre y una expresión'); G.set(n.toUpperCase(), { val: String(num(t.slice(k + 1), fr)) }); return ['', j]; }
+      case 'EVAL': return [String(num(par(), fr)), j];
+      case 'IF': {
+        const c = num(par(), fr); if (!word('THEN')) fail('falta THEN en %IF');
+        const a = par(), b = word('ELSE') ? par('ELSE') : ''; if (!word('FI')) fail('falta FI en %IF'); return [exp(c ? a : b, fr), j];
+      }
+      case 'WHILE': case 'REPEAT': {
+        const c = par(), b = par(); let t = '', n = u === 'REPEAT' ? num(c, fr) : 0; if (n < 0) fail('número de repeticiones negativo');
+        try { while (u === 'REPEAT' ? n-- > 0 : num(c, fr)) { const p = exp(b, fr); spend(p.length + 1); t += p; } } catch (x) { if (!(x instanceof Exit)) throw x; t += x.part; }
+        return [t, j];
+      }
+      case 'EXIT': { const x = new Exit(); x.part = ''; throw x; }
+      case 'LEN': return [String(exp(par(), fr).length), j];
+      case 'SUBSTR': { const a = split(par()); if (a.length !== 3) fail('%SUBSTR necesita un texto, una posición y una longitud'); const t = exp(a[0], fr), p = num(a[1], fr), n = num(a[2], fr); return [p < 1 || n < 1 ? '' : t.substr(p - 1, n), j]; }
+      case 'MATCH': {
+        const h = par().trim(), a = id(h, 0), dl = a && h[a.length], rest = a && h.slice(a.length + 1).trim(), b = rest && id(rest, 0); if (!a || !dl || !b) fail('%MATCH necesita dos nombres separados por un delimitador');
+        const t = exp(par(), fr), k = t.indexOf(dl); G.set(a.toUpperCase(), { val: k < 0 ? t : t.slice(0, k) }); G.set(b.toUpperCase(), { val: k < 0 ? '' : t.slice(k + 1) }); return ['', j];
+      }
+      case 'EQS': case 'NES': case 'LTS': case 'LES': case 'GTS': case 'GES': { const [a, b] = two(); return [String(+{ EQS: a === b, NES: a !== b, LTS: a < b, LES: a <= b, GTS: a > b, GES: a >= b }[u]), j]; }
+      case 'METACHAR': { const c = par()[0]; if (!c || /[\w?@()*\s]/.test(c)) fail('carácter no válido en %METACHAR'); meta = c; return ['', j]; }
+      case 'OUT': par(); return ['', j];
+      default: return fail('%IN no está disponible: no hay consola durante el ensamblado');
+    }
+  }
+  // Expande un texto completo. En modo literal (%( … )) solo se resuelven los parámetros, los escapes y los comentarios
+  function exp(s, fr, lit) {
+    let o = '', i = 0;
+    while (i < s.length) {
+      const k = s.indexOf(meta, i); if (k < 0) { o += s.slice(i); break; }
+      o += s.slice(i, k);
+      const n = lit && id(s, k + 1), isPar = n && fr && fr.env.has(n.toUpperCase());
+      if (lit && !isPar && !/[\d']/.test(s[k + 1] || '')) { o += meta; i = k + 1; continue; }
+      try { const [t, e] = call(s, k, fr); o += t; i = e; } catch (x) { if (x instanceof Exit) { x.part = o + x.part; } throw x; }
+      spend(1);
+    }
+    return o;
+  }
+  function run(src, name, level) {
+    if (level > 20) fail('demasiados archivos incluidos unos dentro de otros');
+    let i = 0, line = 1, cur = '', from = 1;
+    const put = (t, l) => { const p = t.split('\n'); cur += p[0]; for (let k = 1; k < p.length; k++) { out.push({ text: cur, file: name, line: from }); from = l; cur = p[k]; } };
+    src = src.replace(/\r\n?/g, '\n');
+    while (i < src.length) {
+      const k = src.indexOf(meta, i), nl = src.indexOf('\n', i);
+      if (nl >= 0 && (k < 0 || nl < k)) {
+        const t = src.slice(i, nl), all = cur + t, inc = /^\s*\$\s*(?:INCLUDE|IC)\s*\(\s*([^)]*?)\s*\)/i.exec(all), body = inc && find(inc[1]);
+        if (inc && body !== null && body !== undefined) { cur = ''; run(body, inc[1], level + 1); } else out.push({ text: all, file: name, line: cur ? from : line });
+        cur = ''; line++; from = line; i = nl + 1; continue;
+      }
+      if (k < 0) { cur += src.slice(i); break; }
+      cur += src.slice(i, k);
+      let t = meta, e = k + 1;
+      try { [t, e] = call(src, k, null); } catch (x) {
+        if (x instanceof Exit) x = new AsmErr('MPL: %EXIT fuera de una macro o de un bucle');
+        if (!(x instanceof AsmErr)) throw x;
+        if (stripComment(cur + meta) === cur + meta) errors.push({ file: name, line, msg: x.message });
+        if (Date.now() > limit || size > 4e6) return;
+      }
+      const used = src.slice(k, e).split('\n').length - 1; put(t, line); line += used; if (!cur) from = line; i = e;
+    }
+    if (cur || !out.length) out.push({ text: cur, file: name, line: from });
+  }
+  run(text, file, 0); return { lines: out, errors };
+}
 
 /* mods: [{file, text, cs, relax}]  opts: {files:{nombre:texto}, ram, xram, rom} */
 function assemble(mods, opts) {
@@ -341,6 +516,7 @@ function assemble(mods, opts) {
   const files = opts.files || {}, ramTop = opts.ram || 256;
   const findFile = n => { n = n.toLowerCase().replace(/^.*[\\/]/, ''); for (const k in files) if (k.toLowerCase() === n) return files[k]; return null; };
   const M = mods.map((m, i) => ({ ...m, i, syms: new Map(), ext: new Map(), pub: new Map(), long: new Map(), lines: m.text.split(/\r?\n/) }));
+  for (const m of M) if (!m.cs && (MPLUSE.test(m.text) || MPLCTL.test(m.text) || /^\s*%\w/m.test(m.text) && Object.values(files).some(t => typeof t === 'string' && MPLUSE.test(t)))) { const r = mpl(m.text, m.file, findFile); m.src = r.lines; m.bad = r.errors; }
   let curPass = 0, segs = new Map(), publics = new Map(), changed, final = false, abs, errors = [], banks = 1;
   let code, used, lineMap, lst; const heads = new Set(), limit = Date.now() + 15000;
   const spaceOf = { code: 'code', data: 'data', bdata: 'data', idata: 'data', xdata: 'xdata', bit: 'bit' };
@@ -350,31 +526,37 @@ function assemble(mods, opts) {
     if (final) { code = new Uint8Array(65536).fill(0xFF); used = new Uint8Array(65536); lineMap = []; lst = {}; }
     for (const m of M) {
       const lc = { code: 0, data: 0, idata: 0, xdata: 0, bit: 0 };
-      let seg = { type: 'code', abs: true }, stmt = 0, ended = false, curC = null, exp = 0, stc = false, gen = 0, quit = false, inMac = 0; m.using = 0; const defs = new Map();
+      let seg = { type: 'code', abs: true }, stmt = 0, ended = false, curC = null, exp = 0, stc = false, gen = 0, quit = false, inMac = 0, nomod = !!opts.nomod, cx = false; const regs = new Map(); m.using = 0; const defs = new Map();
       const defined = new Set(), macros = new Map(), rel = new Map();
       const L = lst ? (lst[m.file] = lst[m.file] || []) : null;
       const key = n => m.cs ? n : n.toUpperCase();
       const err = (w, msg) => { if (final) errors.push({ file: w.file, line: w.line, msg, sev: 'error' }); };
+      if (final && m.bad) for (const e of m.bad) errors.push({ ...e, sev: 'error' });
       const pc = () => seg.abs ? lc[seg.type] : seg.base + seg.lc;
       const look = n => {
         const k = key(n); let v = m.syms.get(k);
-        if (v !== undefined) return v.v;
+        if (v !== undefined) { look.cls = v.cls; return v.v; }
         const u = n.toUpperCase();
-        if (/^AR[0-7]$/.test(u)) return (m.using || 0) * 8 + +u[2];
-        if (!opts.nomod) { if (u in SFR) return SFR[u]; if (u in SBIT) return SBIT[u]; if (stc && u in STCSFR) return STCSFR[u]; }
+        if (/^AR[0-7]$/.test(u)) { look.cls = 'data'; return (m.using || 0) * 8 + +u[2]; }
+        if (!nomod) { if (u in SFR) { look.cls = 'data'; return SFR[u]; } if (u in SBIT) { look.cls = 'bit'; return SBIT[u]; } if (stc && u in STCSFR) { look.cls = 'data'; return STCSFR[u]; } }
         const p = publics.get(k) || publics.get(u) || (u[0] === '_' ? publics.get(u.slice(1)) : null);
-        if (p) return p.v;
+        if (p) { const e = CLASS[m.ext.get(k)]; look.cls = e === undefined ? p.cls : e; return p.v; }
+        if (final && nomod && !m.ext.has(k) && (u in SFR || u in SBIT)) throw new AsmErr(`símbolo no definido: "${n}" ($NOMOD51 retira los nombres de los registros; incluya un archivo de definiciones)`);
         if (final) throw new AsmErr(m.ext.has(k) || m.cs ? `símbolo externo sin resolver: "${n.replace(/^_/, '')}"` : `símbolo no definido: "${n}"`);
         look.miss = true; return 0;
       };
-      look.soft = !final;
-      const ev = x => evalTok(tokenize(x), look, pc());
-      const def = (n, v, w, type, redef) => {
+      look.soft = !final; look.cs = m.cs;
+      const ev = x => { look.here = clsOf(seg.type); return evalTok(tokenize(x), look, pc()); };
+      const cond = x => cx ? evalTok(tokenize(x), () => 0, 0, BINC) : ev(x);
+      // Comprueba que la clase del último operando evaluado sirva para la instrucción, como los errores A46 a A50 de A51
+      const kind = x => { const c = evalTok.cls, k = KIND[x]; if (final && !m.cs && k && c && c !== k) throw new AsmErr(`se esperaba una dirección ${KNAME[k]} y el operando es de ${c.toUpperCase()}`); };
+      const def = (n, v, w, type, redef, cls) => {
+        if (cls === undefined) cls = clsOf(type);
         const k = key(n);
         if (!m.cs && !redef && (BYMN[k] || /^(A|C|AB|DPTR|R[0-7])$/.test(k))) { err(w, `"${n}" es una palabra reservada`); return; }
         if (defined.has(k) && !redef) { err(w, `símbolo definido más de una vez: "${n}"`); return; }
         defined.add(k); const o = m.syms.get(k);
-        if (!o || o.v !== v) { if (!redef) changed = true; m.syms.set(k, { v, type, name: n }); }
+        if (!o || o.v !== v || o.cls !== cls) { if (!redef) changed = true; m.syms.set(k, { v, type, name: n, cls }); }
       };
       const advance = (n, w) => {
         if (!seg.abs) { if (seg.lc + n > 65536) throw new AsmErr('el segmento supera los 64 KB'); seg.lc += n; return; }
@@ -397,11 +579,12 @@ function assemble(mods, opts) {
         advance(bytes.length);
       };
       function encode(p, w) {
-        const op = p.op; const cs = p.args.map(classify);
+        const op = p.op; look.here = clsOf(seg.type);
+        const cs = (regs.size ? p.args.map(a => a.replace(/^(@?)\s*([A-Za-z_?][\w?]*)$/, (z, at, n) => regs.has(key(n)) ? at + regs.get(key(n)) : z)) : p.args).map(classify);
         for (const c of cs) if (c.err) throw new AsmErr(c.err);
         const id = stmt++;
         if ((op === 'JMP' || op === 'CALL') && cs.length === 1 && cs[0].k === 'e') {
-          const t = addr(evalTok(cs[0].tk, look, pc()));
+          const t = addr(evalTok(cs[0].tk, look, pc())); kind('a16');
           if (op === 'CALL') return emit([0x12, t >> 8 & 255, t & 255], w);
           let d = rel16(t, pc() + 2);
           if ((d < -128 || d > 127) && !m.long.get(id)) { if (!look.miss && curPass > 2) { m.long.set(id, 1); changed = true; } }
@@ -410,7 +593,7 @@ function assemble(mods, opts) {
         }
         if (op === 'AJMP' || op === 'ACALL') {
           if (cs.length !== 1 || cs[0].k !== 'e') throw new AsmErr('operando no válido');
-          const t = addr(evalTok(cs[0].tk, look, pc()));
+          const t = addr(evalTok(cs[0].tk, look, pc())); kind('a11');
           if (final && (t & 0xF800) !== (pc() + 2 & 0xF800)) throw new AsmErr(`destino fuera de la página de 2 KB de ${op}; use L${op.slice(1)}`);
           return emit([(t >> 8 & 7) << 5 | (op === 'AJMP' ? 1 : 0x11), t & 255], w);
         }
@@ -424,7 +607,7 @@ function assemble(mods, opts) {
           const c = cs[i];
           if (x === 'Rn' || x === '@Ri') { b[0] |= c.n; return; }
           if (!c.tk) return;
-          const v = evalTok(c.tk, look, pc());
+          const v = evalTok(c.tk, look, pc()); kind(x);
           switch (x) {
             case '#8': if (final && (v < -256 || v > 0xFFFF || (v > 255 && v < 0xFF00))) throw new AsmErr(`el valor ${v} no cabe en 8 bits`); b.push(v & 255); break;
             case 'a16': addr(v); b.push(v >> 8 & 255, v & 255); break;
@@ -455,18 +638,26 @@ function assemble(mods, opts) {
         const a = /^AT\s+(.+)$/i.exec(rest); if (a) lc[type] = need(ev(a[1]), 0, LIM[type] - 1 || (type === 'idata' ? 255 : 0), 'dirección de inicio del segmento');
       }
       const grow = (n, who) => { if (Date.now() > limit) throw new AsmErr(`${who}: la expansión de macros tarda demasiado`); if (gen + n > PRESU) throw new AsmErr(`${who}: las macros y los REPT generan más de ${PRESU} líneas`); gen += n; };
+      // NOMBRE EQU R0 (o A, C, Rn): el nombre pasa a ser otro modo de escribir el registro
+      function alias(p, w) {
+        const k = key(p.name), t = p.rest.trim(), r = /^(A|C|R[0-7])$/i.test(t) ? t.toUpperCase() : regs.get(key(t));
+        if (!r) { if (p.op === 'SET') regs.delete(k); return false; }
+        if (BYMN[k] || /^(A|C|AB|DPTR|R[0-7])$/.test(k)) throw new AsmErr(`"${p.name}" es una palabra reservada`);
+        if (p.op === 'EQU' && (regs.has(k) || defined.has(k))) throw new AsmErr(`símbolo definido más de una vez: "${p.name}"`);
+        regs.set(k, r); return true;
+      }
       function run(lines, depth) {
         if (depth > 40) throw new AsmErr('demasiados niveles de anidamiento');
         const conds = [];
         for (let i = 0; i < lines.length && !ended && !quit; i++) {
-          const w = lines[i]; let p;
+          const w = lines[i]; let p; cx = false;
           try {
             let tx = w.text; const pp = !m.cs && /^\s*#\s*([A-Za-z]+)\s*(.*)$/.exec(tx); // preprocesador de C, como en A51 de Keil
             if (pp) {
               const d = pp[1].toLowerCase(), a = stripComment(pp[2]).replace(/\/\*.*?\*\//g, ' ').trim(), on = !conds.some(c => !c.on), nm = a.split(/\s/)[0].toUpperCase();
               if (d === 'include') tx = '$INCLUDE (' + a.replace(/[<>"]/g, '') + ')';
               else if (d === 'ifdef' || d === 'ifndef') tx = 'IF ' + (defs.has(nm) === (d === 'ifdef') ? 1 : 0);
-              else if (d === 'if' || d === 'elif') tx = (d === 'if' ? 'IF ' : 'ELSEIF ') + a.replace(/defined\s*\(?\s*(\w+)\s*\)?/g, (z, n) => defs.has(n.toUpperCase()) ? '1' : '0').replace(/==/g, '=').replace(/!=/g, '<>').replace(/&&/g, ' AND ').replace(/\|\|/g, ' OR ');
+              else if (d === 'if' || d === 'elif') { cx = true; tx = (d === 'if' ? 'IF ' : 'ELSEIF ') + cexpr(a.replace(/defined\s*\(?\s*(\w+)\s*\)?/g, (z, n) => defs.has(n.toUpperCase()) ? '1' : '0')); }
               else if (d === 'else' || d === 'endif') tx = d;
               else { if (on) { if (d === 'define') { const q = /^([A-Za-z_]\w*)(\()?\s*(.*)$/.exec(a); if (!q || q[2]) throw new AsmErr('#define con argumentos no está admitido en ensamblador; use MACRO'); defs.set(q[1].toUpperCase(), q[3]); } else if (d === 'undef') defs.delete(nm); else if (d === 'error') throw new AsmErr('#error ' + a); else if (d !== 'pragma' && d !== 'line') throw new AsmErr(`directiva desconocida: "#${d}"`); } continue; }
             }
@@ -480,17 +671,17 @@ function assemble(mods, opts) {
                 if (!off && (d === 'INCLUDE' || d === 'IC')) {
                   const t = findFile(mm[2] || '');
                   if (t !== null) run(t.split(/\r?\n/).map((text, k) => ({ text, file: mm[2], line: k + 1 })), depth + 1);
-                  else if (HEAD.test(mm[2] || '')) { if (/^stc/i.test(mm[2])) stc = true; heads.add(mm[2].toUpperCase()); }
+                  else if (HEAD.test(mm[2] || '')) { if (/^stc/i.test(mm[2])) stc = true; nomod = false; heads.add(mm[2].toUpperCase()); }
                   else err(w, `no se encuentra el archivo "${mm[2]}"`);
                 }
                 else if (!off && d === 'SET') for (const q of splitArgs(mm[2] || '')) { const [n, v] = q.split('='); def(n.trim(), v === undefined ? 0xFFFF : ev(v), w, 'num', true); }
                 else if (!off && d === 'RESET') for (const q of splitArgs(mm[2] || '')) def(q, 0, w, 'num', true);
-                else if (!off && !/^(TITLE|TT|DATE|DA)$/.test(d)) for (const q of p.rest.replace(/\([^)]*\)/g, ' ').trim().split(/[\s,]+/)) if (!CTRL.test(q.toUpperCase())) throw new AsmErr(`control desconocido: "$${q}"`);
+                else if (!off && !/^(TITLE|TT|DATE|DA)$/.test(d)) for (const q of p.rest.replace(/\([^)]*\)/g, ' ').trim().split(/[\s,]+/)) if (/^NOMO(D51)?$/i.test(q)) nomod = true; else if (/^MO(D51)?$/i.test(q)) nomod = false; else if (!CTRL.test(q.toUpperCase())) throw new AsmErr(`control desconocido: "$${q}"`);
                 continue;
               }
             }
-            if (p.op === 'IF') { conds.push({ on: off ? false : ev(p.rest) !== 0, done: false }); const c = conds[conds.length - 1]; c.done = c.on || off; continue; }
-            if (p.op === 'ELSEIF' || p.op === 'ELSE') { const c = conds[conds.length - 1]; if (!c) throw new AsmErr(p.op + ' sin IF'); if (c.done) c.on = false; else { c.on = p.op === 'ELSE' || ev(p.rest) !== 0; c.done = c.on; } continue; }
+            if (p.op === 'IF') { conds.push({ on: off ? false : cond(p.rest) !== 0, done: false }); const c = conds[conds.length - 1]; c.done = c.on || off; continue; }
+            if (p.op === 'ELSEIF' || p.op === 'ELSE') { const c = conds[conds.length - 1]; if (!c) throw new AsmErr(p.op + ' sin IF'); if (c.done) c.on = false; else { c.on = p.op === 'ELSE' || cond(p.rest) !== 0; c.done = c.on; } continue; }
             if (p.op === 'ENDIF') { if (!conds.pop()) throw new AsmErr('ENDIF sin IF'); continue; }
             if (off) continue;
             if (p.bad) throw new AsmErr(p.bad);
@@ -519,13 +710,17 @@ function assemble(mods, opts) {
             switch (p.op) {
               case 'EQU': case 'DATA': case 'IDATA': case 'XDATA': case 'BIT': case 'CODE': case 'SFR': case 'SBIT':
                 if (!p.name) throw new AsmErr('falta el nombre del símbolo');
-                { const v = ev(p.rest); if (p.op === 'EQU' && look.miss && final) break; def(p.name, v, w, { EQU: 'num', SFR: 'data', SBIT: 'bit' }[p.op] || p.op.toLowerCase()); } break;
-              case 'SET': def(p.name, ev(p.rest), w, 'num', true); break;
+                if (p.op === 'EQU' && alias(p, w)) break;
+                { const v = ev(p.rest), c = evalTok.cls; if (p.op === 'EQU' && look.miss && final) break; def(p.name, v, w, { EQU: 'num', SFR: 'data', SBIT: 'bit' }[p.op] || p.op.toLowerCase(), false, p.op === 'EQU' ? c : undefined); } break;
+              case 'SET': if (alias(p, w)) break; { const v = ev(p.rest); def(p.name, v, w, 'num', true, evalTok.cls); } break;
               case 'SEGMENT': {
                 const ty = (/^\w+/.exec(p.rest) || [''])[0].toLowerCase();
                 if (!(ty in spaceOf)) throw new AsmErr('tipo de segmento no válido');
                 const id = m.i + ':' + key(p.name); let s = segs.get(id);
                 if (!s) { s = { id, name: p.name, type: ty, base: 0, size: 0, mod: m.file, stack: p.name.toUpperCase() === '?STACK' }; segs.set(id, s); }
+                { let r = p.rest.slice(ty.length).trim(); s.rl = ''; s.at = undefined; const q = /\bAT\s+(.+)$/i.exec(r);
+                  if (q) { s.at = need(ev(q[1]), 0, LIM[ty] - 1 || (ty === 'bdata' ? 47 : 255), 'dirección del segmento'); r = r.slice(0, q.index).trim(); }
+                  for (const z of r.toUpperCase().split(/\s+/)) if (z && !m.cs) { if (!RELOC[z]) throw new AsmErr(`tipo de reubicación no válido: "${z}"`); if (!RELOC[z].test(ty)) throw new AsmErr(`${z} no es válido en un segmento ${ty.toUpperCase()}`); if (/^(BITADDRESSABLE|PAGE|INPAGE|INBLOCK|BLOCK)$/.test(z)) s.rl = z; } }
                 s.lc = 0; seen.add(id); rel.set(key(p.name), s); break;
               }
               case 'RSEG': { const s = rel.get(key(p.rest)); if (!s) throw new AsmErr(`segmento no definido: "${p.rest}"`); seg = s; break; }
@@ -550,7 +745,7 @@ function assemble(mods, opts) {
               case '?PUB': m.pub.set(p.args[0], { l: p.args[1], w }); break;
               case 'EXTRN': case 'EXTERN': {
                 const re = /(\w+)\s*(?::\s*\w+)?\s*\(([^)]*)\)/g; let q;
-                while ((q = re.exec(p.rest))) for (const n of q[2].split(',')) m.ext.set(key(n.trim()), 1);
+                while ((q = re.exec(p.rest))) for (const n of q[2].split(',')) m.ext.set(key(n.trim()), q[1].toUpperCase());
                 break;
               }
               case '?LN': curC = { file: p.args[1], line: +p.args[0] }; if (p.args[1] === undefined) curC = null; break;
@@ -566,7 +761,7 @@ function assemble(mods, opts) {
       for (const [k, d] of m.pub) {
         const s = m.syms.get(key(d.l));
         if (!s) { err(d.w, `símbolo PUBLIC no definido: "${d.l}"`); continue; }
-        for (const kk of new Set([k, k.toUpperCase()])) { const o = publics.get(kk); if (final && o && o.m !== m.i && o.n === k) err(d.w, `símbolo público duplicado: "${k}"`); if (!o || o.v !== s.v) { publics.set(kk, { v: s.v, m: m.i, n: k }); changed = true; } }
+        for (const kk of new Set([k, k.toUpperCase()])) { const o = publics.get(kk); if (final && o && o.m !== m.i && o.n === k) err(d.w, `símbolo público duplicado: "${k}"`); if (!o || o.v !== s.v) { publics.set(kk, { v: s.v, m: m.i, n: k, cls: s.cls }); changed = true; } }
       }
     }
     for (const id of [...segs.keys()]) if (!seen.has(id)) segs.delete(id);
@@ -583,22 +778,27 @@ function assemble(mods, opts) {
       if (r.sp === 'data') for (let a = r.a; a < r.a + r.n; a++) if (a >= 0x20 && a < 0x30) mark('bit', (a - 0x20) * 8, 8);
     }
     mark('data', 0, 8 * Math.max(banks, opts.banks || 1));
-    const fit = (sp, n, lo, hi) => { const t = map[sp]; let run = 0; for (let a = lo; a < hi; a++) { run = t[a] ? 0 : run + 1; if (run >= n) return a - n + 1; } return -1; };
+    const fit = (sp, n, lo, hi, win, page) => { const t = map[sp]; let run = 0; for (let a = lo; a < hi; a++) { if (win && !(a % win)) run = 0; run = t[a] || page && !run && a % page ? 0 : run + 1; if (run >= n) return a - n + 1; } return -1; };
     const put = (s, sp, lo, hi) => {
       if (!s.size) { if (s.base !== lo && !s.stack) { s.base = lo; changed = true; } return; }
-      let a = fit(sp, s.size, lo, hi);
+      const win = { INBLOCK: 2048, INPAGE: 256 }[s.rl]; if (win && s.size > win) { layoutErr.push(`el segmento ${s.name} es ${s.rl} y ocupa ${s.size} bytes: no cabe en ${win}`); return; }
+      let a = fit(sp, s.size, lo, hi, win, { PAGE: 256, BLOCK: 2048 }[s.rl]);
       if (a < 0) { layoutErr.push(`no hay espacio para el segmento ${s.name} (${s.type.toUpperCase()}, ${s.size} ${sp === 'bit' ? 'bits' : 'bytes'})` + (sp === 'data' ? '. Mueva variables a idata/xdata o use el modelo LARGE' : '')); a = lo; }
       else mark(sp, a, s.size);
       if (sp === 'bit') for (let b = a; b < a + s.size; b++) map.data[0x20 + (b >> 3)] = 1;
       if (s.base !== a) { s.base = a; changed = true; }
     };
-    const by = t => [...segs.values()].filter(s => s.type === t && !s.stack);
+    const by = t => [...segs.values()].filter(s => (s.rl === 'BITADDRESSABLE' ? 'bdata' : s.type) === t && !s.stack && s.at === undefined);
+    for (const s of segs.values()) if (s.at !== undefined && !s.stack) {
+      const sp = spaceOf[s.type], z = s.size || 1; if (s.base !== s.at) { s.base = s.at; changed = true; }
+      if (s.size) { let c = false; for (let a = s.at; a < s.at + z; a++) if (map[sp][a]) c = true; if (c || s.at + z > map[sp].length) layoutErr.push(`el segmento ${s.name}, en ${hxa(s.at, 4)}, pisa memoria ya ocupada`); mark(sp, s.at, s.size); if (sp === 'data') for (let a = s.at; a < s.at + z; a++) if (a >= 0x20 && a < 0x30) mark('bit', (a - 0x20) * 8, 8); if (sp === 'bit') for (let b = s.at; b < s.at + z; b++) map.data[0x20 + (b >> 3)] = 1; }
+    }
     by('bdata').forEach(s => { put(s, 'data', 0x20, 0x30); if (s.size) mark('bit', (s.base - 0x20) * 8, s.size * 8); });
     by('bit').forEach(s => put(s, 'bit', 0, 128));
     by('data').sort((a, b) => b.size - a.size).forEach(s => put(s, 'data', 8, 128));
     by('idata').sort((a, b) => b.size - a.size).forEach(s => put(s, 'data', 8, ramTop));
     by('xdata').forEach(s => put(s, 'xdata', 0, 65536));
-    by('code').forEach(s => put(s, 'code', 0, 65536));
+    by('code').sort((a, b) => (/^IN/.test(b.rl) ? 1 : 0) - (/^IN/.test(a.rl) ? 1 : 0)).forEach(s => put(s, 'code', 0, 65536));
     let top = 8; for (let a = ramTop - 1; a >= 8; a--) if (map.data[a]) { top = a + 1; break; }
     for (const s of segs.values()) if (s.stack && s.base !== top) { s.base = top; changed = true; }
     if (top > ramTop - 8) layoutErr.push(`memoria RAM interna agotada: quedan ${ramTop - top} bytes para la pila`);
@@ -798,7 +998,7 @@ class Cpu {
   reset() {
     this.trig = false; this.wdt = 0; this.dp1 = 0; this.pins1 = 0xFF; this.iram.fill(0); this.sfr.fill(0); this.pc = 0; this.cycles = 0; this.sfr[0x81] = 7;
     for (const p of [0x80, 0x90, 0xA0, 0xB0]) this.sfr[p] = 0xFF; if (this.o.stc) { this.sfr[0xE8] = this.sfr[0xE2] = 0xFF; this.sfr[0x87] = 0x10; /* POF: acaba de recibir alimentación */ }
-    this.inl = []; this.block = false; this.txLeft = 0; this.txByte = 0; this.rxq = []; this.rxWait = 0; this.rxOn = false; this.rxBuf = 0; this.note = null; this.said = {}; this.pins3 = 0xFF; this.wakeAt = Infinity; this.warn = null; this.shadow = []; this.txLv = 1; this.tr = new Uint16Array(4096); this.tn = 0;
+    this.inl = []; this.block = false; this.txLeft = 0; this.txByte = 0; this.rxq = []; this.rxWait = 0; this.rxOn = false; this.rxBuf = 0; this.note = null; this.said = {}; this.pins3 = 0xFF; this.wakeAt = Infinity; this.warn = null; this.shadow = []; this.txLv = 1; this.rdLv = 1; this.sh0 = 0; this.in0 = 0; this.tr = new Uint16Array(4096); this.tn = 0;
     this.profile = new Float64Array(65536); this.depth = 0; this.txStall = false; this.maxSp = 7; this.illegal = false;
     if (this.board) this.board.reset(); this.portChange();
   }
@@ -891,11 +1091,17 @@ class Cpu {
     if (this.o.t2 && s[0xC8] & 4 && !(s[0xC8] & 2)) this.t2(s[0xC8] & 0x30 ? n * 6 : n);
     if (this.o.stc && s[0xE1] & 0x20 && (this.wdt += n) >= (2 << (s[0xE1] & 7)) * 32768) this.pend = 'watchdog';
     if (this.txLeft) {
-      if (this.txLeft < 0) { const b = this.bitTime(true); this.txStall = !b; if (b) { this.txLeft = this.txT = Math.max(1, b * this.frameBits()); this.txB = b; } }
-      else if ((this.txLeft -= n) <= 0) { this.txLeft = 0; s[0x98] |= 2; if (this.onTx) this.onTx(this.txByte, s[0x98] >> 7 ? s[0x98] >> 3 & 1 : 0); }
+      if (this.txLeft < 0) { const b = this.bitTime(true); this.txStall = !b; this.sh0 = 0; if (b) { this.txLeft = this.txT = Math.max(1, b * this.frameBits()); this.txB = b; } }
+      else if (!(s[0x98] >> 6)) { // modo 0: registro de desplazamiento, un bit por ciclo; RXD lleva el dato y TXD el reloj
+        for (let k = 0; k < n && this.txLeft > 0; k++, this.txLeft--) this.clk0(this.txByte >> this.sh0++ & 1);
+        if (this.txLeft <= 0) { this.txLeft = 0; this.rdLv = 1; this.portChange(); s[0x98] |= 2; if (this.onTx) this.onTx(this.txByte, 0); }
+      } else if ((this.txLeft -= n) <= 0) { this.txLeft = 0; s[0x98] |= 2; if (this.onTx) this.onTx(this.txByte, s[0x98] >> 7 ? s[0x98] >> 3 & 1 : 0); }
       // nivel de TXD bit a bit, para el analizador y para lo que haya conectado a P3.1
       let l = 1; if (this.txLeft > 0 && s[0x98] >> 6) { const i = (this.txT - this.txLeft) / this.txB | 0; l = !i ? 0 : i < 9 ? this.txByte >> i - 1 & 1 : i === 9 && s[0x98] >> 7 ? s[0x98] >> 3 & 1 : 1; } if (l !== this.txLv) { this.txLv = l; this.portChange(); }
     }
+    else if ((s[0x98] & 0xD1) === 0x10 && !this.rxq.length) { // recepción en modo 0: empieza con REN a 1 y RI a 0
+      for (let k = 0; k < n && !(s[0x98] & 1); k++) { this.in0 = this.in0 >> 1 | this.clk0(1) << 7; if (++this.sh0 >= 8) { this.sh0 = 0; this.rxBuf = this.in0; s[0x98] |= 1; } }
+    } else if (this.sh0) this.sh0 = 0;
     if (this.rxq.length && s[0x98] & 0x10) { // cada carácter tarda en llegar lo que dura su trama; RI se activa al final
       if (this.rxWait > 0) this.rxWait -= n; else { const b = this.bitTime(false); if (b) { this.rxOn = true; this.rxWait += b * this.frameBits(); } }
       if (this.rxOn && this.rxWait <= 0) {
@@ -907,6 +1113,7 @@ class Cpu {
     if (!(tc & 1) ) { if (this.pins3 & 4) s[0x88] &= ~2; else s[0x88] |= 2; }
     if (!(tc & 4) ) { if (this.pins3 & 8) s[0x88] &= ~8; else s[0x88] |= 8; }
   }
+  clk0(d) { this.rdLv = d; this.txLv = 0; this.portChange(); const v = this.pins(3) & 1; this.txLv = 1; this.portChange(); return v; } // un periodo del reloj del modo 0
   irq() {
     const s = this.sfr, ie = s[0xA8]; if (!(ie & 0x80)) return false;
     const tc = s[0x88];
@@ -1073,7 +1280,7 @@ class Board {
   setCfg(c) { this.cfg = c; this.lt = [pin(c.seg.la), pin(c.seg.lb)]; this.lat = this.lat || [0xFF, 0xFF]; this.bn = this.bn || {}; this.lp = { rs: pin(c.lcd.rs), rw: pin(c.lcd.rw), en: pin(c.lcd.en) }; this.ip = c.i2c && c.i2c.on && pin(c.i2c.scl) && pin(c.i2c.sda) ? { c: pin(c.i2c.scl), d: pin(c.i2c.sda) } : null; this.op = c.out && c.out.on ? [pin(c.out.buz), pin(c.out.rel)] : []; if (c.i2c) this.i2c.ch = c.i2c.ch;
     const old = this.dev || {}; this.dev = {}; for (const k in g.DISP51.KIND) { const q = c[k]; if (!q || !q.on) continue; const r = { ...q }; let ok = true; for (const n of g.DISP51.PINS[k] || []) { r[n] = pin(q[n]); if (!r[n] && !(g.DISP51.OPT[k] || []).includes(n)) ok = false; } if (!ok) continue; let d = old[k]; if (!d) { d = new g.DISP51.KIND[k](); d.reset(); } d.c = r; d.src = q; this.dev[k] = d; } this.devs = Object.values(this.dev); this.mt = c.mat && c.mat.on ? c.mat : null;
     if (this.acc) this.update(); }
-  lev(p) { return p ? this.cpu.sfr[0x80 + p[0] * 16] >> p[1] & 1 : 1; }
+  lev(p) { if (!p) return 1; const v = this.cpu.sfr[0x80 + p[0] * 16] >> p[1] & 1; return p[0] === 3 && p[1] < 2 ? v & (p[1] ? this.cpu.txLv : this.cpu.rdLv) : v; } // RXD y TXD también los mueve el puerto serie
   pull(p) { this.cpu.ext[p[0]] &= ~(1 << p[1]); }
   wake(c) { if (c < this.cpu.wakeAt) this.cpu.wakeAt = c; }
   bus(p) { return p < 4 ? this.cpu.pins(p) : this.dev.hc ? this.dev.hc.out >> (p - 4) * 8 & 255 : 0; } // 4 y 5: salidas de los 74HC595
@@ -1095,7 +1302,7 @@ class Board {
   update() {
     const cpu = this.cpu, cf = this.cfg, s = cpu.sfr;
     if (this.acc) this.integrate();
-    for (let p = 0; p < 4; p++) cpu.ext[p] = ~this.held[p]; for (const k in this.bn) { const q = this.bn[k], n = q.t.filter(t => t <= cpu.cycles).length; if (n >= q.t.length) { delete this.bn[k]; continue; } const on = q.on === !(n & 1); if (on) cpu.ext[k[0]] &= ~(1 << k[1]); else cpu.ext[k[0]] |= 1 << k[1]; this.wake(q.t[n]); } if (!cpu.txLv) cpu.ext[3] &= ~2; if (this.sw && cf.sw && cf.sw.on) cpu.ext[cf.sw.port] &= ~this.sw;
+    for (let p = 0; p < 4; p++) cpu.ext[p] = ~this.held[p]; for (const k in this.bn) { const q = this.bn[k], n = q.t.filter(t => t <= cpu.cycles).length; if (n >= q.t.length) { delete this.bn[k]; continue; } const on = q.on === !(n & 1); if (on) cpu.ext[k[0]] &= ~(1 << k[1]); else cpu.ext[k[0]] |= 1 << k[1]; this.wake(q.t[n]); } if (!cpu.txLv) cpu.ext[3] &= ~2; if (!cpu.rdLv) cpu.ext[3] &= ~1; if (this.sw && cf.sw && cf.sw.on) cpu.ext[cf.sw.port] &= ~this.sw;
     if (cf.keypad.on && this.keys.size) {
       const p = cf.keypad.port, l = s[0x80 + p * 16], v = cf.keypad.inv;
       for (const k of this.keys) { const r = v ? 7 - (k >> 2) : k >> 2, c = v ? 3 - (k & 3) : (k & 3) + 4; if (!(l >> r & 1)) cpu.ext[p] &= ~(1 << c); if (!(l >> c & 1)) cpu.ext[p] &= ~(1 << r); }
@@ -1305,8 +1512,10 @@ class Dac8 { // guarda la forma de onda que sale por el puerto
 }
 Object.assign(D.KIND, { dcm: DcMotor, dac: Dac8 }); Object.assign(D.PINS, { dcm: ['pin', 'dir', 'sen'] }); Object.assign(D.OPT, { dcm: ['dir', 'sen'] });
 const old = D.DEF; D.DEF = () => ({ ...old(), dcm: { on: false, pin: 'P1.0', low: false, dir: '', sen: 'P3.5', rpm: 3000, ppr: 1 }, dac: { on: false, port: 1, ms: 20 } });
-// cableados habituales de placas de entrenamiento; los componentes que comparten pines quedan preparados pero sin conectar
+// cableados habituales de placas de entrenamiento; los componentes que comparten pines quedan preparados pero sin conectar.
+// En la HanTech la LCD usa P3.4-P3.6, los mismos pines que en el montaje habitual activan los displays: van la una o los otros
 D.BOARDS = {
+  'Placa HanTech STC89C52, con LCD 1602': { leds: { on: true, port: 2, low: true }, buttons: { on: true, port: 3, names: { 2: 'UP', 3: 'DOWN' } }, lcd: { on: true, port: 0, rs: 'P3.5', rw: 'P3.6', en: 'P3.4', lowNib: false, size: '16x2' }, seg: { on: false, port: 1, digPort: 3, digShift: 4, digits: 4, anode: true, digLow: true, digRev: true, rev: true, dec: 0 }, keypad: { on: false, port: 1, inv: false }, out: { on: false, buz: 'P3.1', buzLow: false, rel: '', relLow: false }, step: { on: false, port: 1, shift: 0, low: false }, temp: { on: false, pin: 'P3.7' }, ir: { on: false, pin: 'P3.2' } },
   'Placa china con 74HC138 (A2, HC6800)': { leds: { on: true, port: 2, low: true }, buttons: { on: true, port: 3, names: { 1: 'K1', 0: 'K2', 2: 'K3', 3: 'K4' } }, seg: { on: true, port: 0, digPort: 2, digShift: 2, digits: 8, anode: false, digLow: true, digRev: true, rev: false, dec: 1 }, lcd: { on: false, port: 0, rs: 'P2.6', rw: 'P2.5', en: 'P2.7' }, keypad: { on: true, port: 1, inv: true }, out: { on: false, buz: 'P2.5', buzLow: true }, i2c: { on: false, scl: 'P2.1', sda: 'P2.0' }, temp: { on: false, pin: 'P3.7' }, rtc: { on: false, ce: 'P3.5', clk: 'P3.6', io: 'P3.4' }, hc: { on: false, dat: 'P3.4', clk: 'P3.6', lat: 'P3.5' }, mat: { on: false, row: 4, col: 0, rowLow: false, colLow: true }, xpt: { on: false, cs: 'P3.5', clk: 'P3.6', di: 'P3.4', do: 'P3.7' }, ir: { on: false, pin: 'P3.2' } },
   'Placa china con 74HC573 (TX-1C)': { leds: { on: true, port: 1, low: true }, buttons: { on: true, port: 3, names: { 4: 'S2', 5: 'S3', 6: 'S4', 7: 'S5' } }, seg: { on: true, port: 0, digPort: 0, digShift: 0, digits: 6, anode: false, digLow: true, digRev: false, rev: false, dec: 2, la: 'P2.6', lb: 'P2.7' }, out: { on: true, buz: 'P2.3', buzLow: true }, temp: { on: false, pin: 'P2.2' } }
 };
@@ -4065,7 +4274,6 @@ void main(void)
 }
 ` }, { leds: { on: true, port: 1, low: true } });
 add('LED desplazante (ensamblador)', { 'main.a51': `; Luz que se desplaza por el puerto P1
-$NOMOD51
 $INCLUDE (reg52.inc)
 
 CUENTA  DATA    30H
@@ -4089,7 +4297,7 @@ LAZO:   MOV     R7,#229
         RET
 
         END
-`.replace('$NOMOD51\n', '') }, { leds: { on: true, port: 1, low: true } });
+` }, { leds: { on: true, port: 1, low: true } });
 add('Temporizador con interrupción', { 'main.c': `/* Base de tiempo de 1 ms con el Timer 0 e interrupción */
 #include <reg52.h>
 
@@ -6461,6 +6669,357 @@ void main(void)
 })(globalThis);
 </script>
 <script>
+/* Ejemplos para la placa HanTech del usuario y prácticas de temporizadores, macros y puerto serie en modo 0 */
+(function (g) {
+'use strict';
+const add = (cat, name, src, board, file) => g.EJEMPLOS.push({ name, cat, files: { [file || 'main.c']: src }, board: board || {} });
+const cp = o => JSON.parse(JSON.stringify(o)), off = { leds: { on: false }, buttons: { on: false } }, mine = o => ({ ...cp(g.SIM51.MI_PLACA), ...o });
+const han = () => { const b = cp(g.DISP51.BOARDS['Placa HanTech STC89C52, con LCD 1602']), r = {}; for (const k in b) if (b[k].on || k === 'seg') r[k] = b[k]; return r; };
+add('Mi placa', 'LCD 1602 de la placa', `/* LCD 1602 en su conector de la placa: datos en P0, EN en P3.4, RS en P3.5 y RW en P3.6.
+   Esos pines son los mismos que activan los displays: con la LCD puesta, quite los cables
+   de P3.4 a P3.7. UP y DOWN cambian el valor y los LED de P2 lo muestran en binario. */
+#include <reg52.h>
+
+sbit EN = P3^4;
+sbit RS = P3^5;
+sbit RW = P3^6;
+sbit UP = P3^2;
+sbit DOWN = P3^3;
+
+unsigned char valor = 128;
+
+void lcd_espera(void)                          /* lee el indicador de ocupado (bit 7) */
+{
+    unsigned char n = 255;                     /* sin LCD conectada no se queda aquí */
+    P0 = 0xFF; RS = 0; RW = 1;
+    do { EN = 0; EN = 1; } while ((P0 & 0x80) && --n);
+    EN = 0; RW = 0;
+}
+void lcd(unsigned char b, bit dato)            /* dato = 0 orden, dato = 1 carácter */
+{
+    lcd_espera();
+    RS = dato; P0 = b; EN = 1; EN = 0;
+}
+void lcd_pon(unsigned char pos, char *s)
+{
+    lcd(0x80 | pos, 0);
+    while (*s) lcd(*s++, 1);
+}
+void retardo_ms(unsigned int ms)
+{
+    unsigned int i, j;
+    for (i = 0; i < ms; i++)
+        for (j = 0; j < 113; j++) ;
+}
+void muestra(void)
+{
+    unsigned char i;
+    lcd(0x87, 0);
+    lcd('0' + valor / 100, 1);
+    lcd('0' + valor / 10 % 10, 1);
+    lcd('0' + valor % 10, 1);
+    lcd(0xC0, 0);                              /* segunda línea: una barra de 16 bloques */
+    for (i = 0; i < 16; i++) lcd(i < (valor + 8) / 16 ? 0xFF : '.', 1);
+    P2 = ~valor;                               /* los LED se encienden con 0 */
+}
+void main(void)
+{
+    retardo_ms(20);                            /* la LCD tarda en arrancar */
+    lcd(0x38, 0); lcd(0x0C, 0); lcd(0x06, 0); lcd(0x01, 0);
+    lcd_pon(0x00, "Valor:");
+    muestra();
+    while (1) {
+        if (!UP && valor < 255) { valor++; muestra(); }
+        if (!DOWN && valor > 0) { valor--; muestra(); }
+        retardo_ms(60);
+    }
+}
+`, han());
+add('Proyectos', 'Ascensor de tres plantas', `/* Ascensor de tres plantas. Teclado 4x4 en P0: las teclas 1, 2 y 3 llaman desde cada planta.
+   Display de la derecha: planta actual. Display de la izquierda: raya arriba si sube, abajo si
+   baja y en el centro si está parado. Los LED de P2 son la puerta: los ocho encendidos, abierta.
+   UP mantiene la puerta abierta y DOWN la cierra sin esperar. */
+#include <reg52.h>
+
+sbit UP = P3^2;
+sbit DOWN = P3^3;
+
+enum { PARADO, EN_MARCHA, ABRE, ABIERTA, CIERRA };
+
+unsigned char code cifra[] = { 0x9F, 0x25, 0x0D };           /* 1, 2 y 3 */
+unsigned char estado = PARADO, planta, pedidas, puerta, cuenta;
+bit sube = 1, paso;
+
+void tic(void) interrupt 1                     /* cada 2 ms: displays y base de 100 ms */
+{
+    static unsigned char n;
+    static bit d;
+    TH0 = 0xF8; TL0 = 0xCD;
+    P3 |= 0xF0;                                /* apaga los dos antes de cambiar P1 */
+    d = !d;
+    if (d) { P1 = cifra[planta]; P3 &= ~0x10; }
+    else   { P1 = estado != EN_MARCHA ? 0xFD : sube ? 0x7F : 0xEF; P3 &= ~0x80; }
+    if (++n == 50) { n = 0; paso = 1; }
+}
+void mira_teclas(void)                         /* anota las llamadas sin esperar */
+{
+    unsigned char c;
+    P0 = 0xFE;                                 /* solo la primera fila: 1, 2 y 3 */
+    c = (unsigned char)~P0 >> 4;
+    pedidas |= c & 7;
+}
+void main(void)
+{
+    unsigned char aqui;                        /* bit de la planta actual */
+    TMOD = 0x01; TR0 = 1; ET0 = 1; EA = 1;
+    while (1) {
+        mira_teclas();
+        if (!paso) continue;
+        paso = 0;
+        aqui = 1 << planta;
+        switch (estado) {
+        case PARADO:
+            if (pedidas & aqui) estado = ABRE;
+            else if (pedidas) {                /* conserva el sentido si puede */
+                if (sube && pedidas < aqui) sube = 0;
+                else if (!sube && !(pedidas & (aqui - 1))) sube = 1;
+                cuenta = 20; estado = EN_MARCHA;
+            }
+            break;
+        case EN_MARCHA:                        /* dos segundos por planta */
+            if (--cuenta) break;
+            if (sube) planta++; else planta--;
+            cuenta = 20;
+            if (pedidas & (1 << planta)) estado = ABRE;
+            break;
+        case ABRE:
+            if (++puerta >= 8) { puerta = 8; cuenta = 30; estado = ABIERTA; }
+            break;
+        case ABIERTA:                          /* tres segundos, salvo que se pulse UP o DOWN */
+            if (!UP || pedidas & aqui) cuenta = 30;
+            pedidas &= ~aqui;
+            if (!DOWN) cuenta = 1;
+            if (!--cuenta) estado = CIERRA;
+            break;
+        case CIERRA:
+            if (!UP || pedidas & aqui) estado = ABRE;
+            else if (!--puerta) estado = PARADO;
+            break;
+        }
+        P2 = 0xFF << puerta;                   /* un LED encendido por cada paso de apertura */
+    }
+}
+`, mine({ keypad: { on: true, port: 0, inv: false } }));
+add('Proyectos', 'Tres en raya por el puerto serie', `/* Tres en raya contra el 8051. No necesita conexiones: se juega en el terminal serie a
+   9600 baudios, también con la placa a través del USB. Escriba el número de una casilla.
+   El programa no busca todas las partidas posibles: aplica por orden unas pocas reglas. */
+#include <reg52.h>
+#include <stdio.h>
+
+unsigned char code linea[8][3] = {
+    { 0, 1, 2 }, { 3, 4, 5 }, { 6, 7, 8 }, { 0, 3, 6 },
+    { 1, 4, 7 }, { 2, 5, 8 }, { 0, 4, 8 }, { 2, 4, 6 } };
+unsigned char code orden[9] = { 4, 0, 2, 6, 8, 1, 3, 5, 7 };
+char code ficha[] = " XO";
+unsigned char t[9], fichas;                    /* 0 libre, 1 persona (X), 2 el 8051 (O) */
+
+/* Fichas de j en la línea k; 9 si el contrario ya la ocupa */
+unsigned char tiene(unsigned char k, unsigned char j)
+{
+    unsigned char i, v, n = 0;
+    for (i = 0; i < 3; i++) {
+        v = t[linea[k][i]];
+        if (v == j) n++; else if (v) return 9;
+    }
+    return n;
+}
+/* Casilla que completa una línea de j; 9 si no hay ninguna */
+unsigned char remata(unsigned char j)
+{
+    unsigned char k, i;
+    for (k = 0; k < 8; k++)
+        if (tiene(k, j) == 2)
+            for (i = 0; i < 3; i++) if (!t[linea[k][i]]) return linea[k][i];
+    return 9;
+}
+/* Casilla que deja a j con dos líneas a punto a la vez; 9 si no hay ninguna */
+unsigned char doble(unsigned char j)
+{
+    unsigned char c, k, n;
+    for (c = 0; c < 9; c++) {
+        if (t[c]) continue;
+        t[c] = j; n = 0;
+        for (k = 0; k < 8; k++) if (tiene(k, j) == 2) n++;
+        t[c] = 0;
+        if (n > 1) return c;
+    }
+    return 9;
+}
+unsigned char elige(void)
+{
+    unsigned char c, i;
+    if ((c = remata(2)) < 9) return c;         /* 1: ganar */
+    if ((c = remata(1)) < 9) return c;         /* 2: impedir que gane la persona */
+    if ((c = doble(2)) < 9) return c;          /* 3: amenazar por dos sitios */
+    if (fichas == 3 && t[4] == 2 && (t[0] & t[8] & 1 || t[2] & t[6] & 1)) return 1;
+    if (t[4] && (c = doble(1)) < 9) return c;  /* 4: impedir la doble amenaza */
+    for (i = 0; t[orden[i]]; i++) ;            /* 5: centro, esquinas y lados */
+    return orden[i];
+}
+void dibuja(void)
+{
+    unsigned char i;
+    for (i = 0; i < 9; i++)
+        printf(" %c %s", t[i] ? ficha[t[i]] : '1' + i, i % 3 < 2 ? "|" : i < 8 ? "\\n---+---+---\\n" : "\\n\\n");
+}
+bit gana(unsigned char j)
+{
+    unsigned char k;
+    for (k = 0; k < 8; k++) if (tiene(k, j) == 3) return 1;
+    return 0;
+}
+void main(void)
+{
+    unsigned char c;
+    bit empieza = 0;
+    SCON = 0x52; TMOD = 0x20; TH1 = 0xFD; TR1 = 1;
+    while (1) {
+        for (c = 0; c < 9; c++) t[c] = 0;
+        fichas = 0;
+        printf("\\nTRES EN RAYA\\n");
+        if (empieza) { t[elige()] = 2; fichas = 1; }
+        dibuja();
+        while (1) {
+            printf("Casilla: ");
+            do c = _getkey() - '1'; while (c > 8 || t[c]);
+            printf("%c\\n\\n", '1' + c);
+            t[c] = 1; fichas++;
+            if (!gana(1) && fichas < 9) { t[elige()] = 2; fichas++; }
+            dibuja();
+            if (gana(1)) { printf("Gana usted\\n"); break; }
+            if (gana(2)) { printf("Gana el 8051\\n"); break; }
+            if (fichas == 9) { printf("Empate\\n"); break; }
+        }
+        empieza = !empieza;                    /* se alternan en la salida */
+    }
+}
+`, { ...off });
+add('Ensamblador', 'Dos ondas a la vez', `; Dos ondas cuadradas independientes con dos interrupciones
+; P1.7: 5 kHz con el Timer 0, que se recarga solo (modo 2)
+; P1.6: 200 Hz con el Timer 1 de 16 bits (modo 1)
+; Valores para 11,0592 MHz: un ciclo de máquina dura 1,085 us
+
+RAPIDA  EQU     -92             ; medio periodo de 100 us
+LENTA   EQU     -2304           ; medio periodo de 2,5 ms
+
+        ORG     0000H
+        LJMP    INICIO
+        ORG     000BH           ; vector del Timer 0
+        CPL     P1.7            ; la rutina cabe en los 8 bytes del vector
+        RETI
+        ORG     001BH           ; vector del Timer 1
+        LJMP    ONDA2
+
+        ORG     0030H
+INICIO: MOV     SP,#5FH
+        MOV     TMOD,#12H       ; Timer 1 en modo 1 y Timer 0 en modo 2
+        MOV     TH0,#RAPIDA
+        MOV     TL0,#RAPIDA
+        SETB    PT0             ; la onda rápida puede interrumpir a la lenta
+        SETB    TR0
+        SETB    TF1             ; fuerza la primera interrupción del Timer 1
+        MOV     IE,#8AH         ; EA, ET1 y ET0
+        SJMP    $               ; todo el trabajo se hace en las interrupciones
+
+ONDA2:  CLR     TR1
+        MOV     TL1,#LOW(LENTA+10)      ; ciclos con el contador parado
+        MOV     TH1,#HIGH(LENTA+10)
+        SETB    TR1
+        CPL     P1.6
+        RETI
+
+        END
+`, { ...off }, 'main.a51');
+add('Ensamblador', 'Macros MPL', `; Macros MPL, el lenguaje de macros de Intel que también entiende A51 de Keil.
+; El texto que empieza por % se sustituye antes de ensamblar: el resultado se ve
+; en el listado y en la ventana de desensamblado.
+$MPL
+
+%*DEFINE (PAUSA (MS)) LOCAL FUERA DENTRO (
+        MOV     R6,#%MS
+%FUERA: MOV     R7,#%EVAL (11059/12/4)  ; 921 ciclos por milisegundo, en dos bucles
+        DJNZ    R7,$
+        MOV     R7,#%EVAL (11059/12/4)
+%DENTRO:DJNZ    R7,%DENTRO
+        DJNZ    R6,%FUERA
+)
+%*DEFINE (LUCES (VALOR)) (MOV     P2,#LOW(NOT %VALOR))
+
+        ORG     0000H
+        MOV     SP,#5FH
+
+BUCLE:
+; Ida: ocho pasos escritos una sola vez con %WHILE
+%SET (BIT, 1)
+%WHILE (%BIT LT 256) (
+        %LUCES (%BIT)
+        %PAUSA (100)
+%SET (BIT, %BIT*2))
+; Destello: %REPEAT copia el texto tres veces
+%REPEAT (3) (
+        %LUCES (0FFH)
+        ACALL   MEDIA
+        %LUCES (0)
+        ACALL   MEDIA
+)
+        LJMP    BUCLE
+
+MEDIA:
+%PAUSA (150)
+        RET
+
+        END
+`, mine(), 'main.a51');
+add('Componentes', 'Ocho salidas con el puerto serie (modo 0)', `/* Ocho salidas más con un 74HC595 y el puerto serie en modo 0: el 8051 envía los bits
+   por P3.0 y el reloj por P3.1 sin que el programa los genere. P2.0 pasa el dato a las salidas.
+   Conexiones: SER a P3.0, SRCLK a P3.1 y RCLK a P2.0.
+   P3.0 y P3.1 son también los de la grabación: conecte el 74HC595 después de grabar. */
+#include <reg52.h>
+
+sbit PASA = P2^0;
+
+void envia(unsigned char v)
+{
+    SBUF = v;                                  /* ocho ciclos de máquina, primero el bit 0 */
+    while (!TI) ;
+    TI = 0;
+    PASA = 0; PASA = 1;
+}
+unsigned char gira(unsigned char v)            /* el modo 0 empieza por el bit 0 y lo deja en QH */
+{
+    unsigned char i, r = 0;
+    for (i = 0; i < 8; i++) { r = r << 1 | (v & 1); v >>= 1; }
+    return r;
+}
+void retardo_ms(unsigned int ms)
+{
+    unsigned int i, j;
+    for (i = 0; i < ms; i++)
+        for (j = 0; j < 113; j++) ;
+}
+void main(void)
+{
+    unsigned char n = 0;
+    SCON = 0x00;                               /* modo 0, sin recepción */
+    while (1) {
+        envia(gira(n++));                      /* cuenta en binario en QA-QH */
+        retardo_ms(100);
+    }
+}
+`, { ...off, leds: { on: true, port: 4, low: false }, hc: { on: true, dat: 'P3.0', clk: 'P3.1', lat: 'P2.0' } });
+})(globalThis);
+</script>
+<script>
 /* Curso breve y preguntas de repaso */
 (function (g) {
 'use strict';
@@ -7550,7 +8109,7 @@ X.more.Placa = () => Object.keys(DISP51.BOARDS).map(n => [n, '', () => preset(n)
 X.more.Grabar = () => [['Preparar un programa para grabar sin apagar…', '', hotTool]];
 const mh = X.more.Herramientas; X.more.Herramientas = () => [['Imágenes y texto a bytes…', '', image], ['Generador de melodías…', '', melody], 0, ...mh()];
 // ================= manual y versión =================
-const VERSION = '1.3', PDF = 'Manual-8051.pdf', WEB = 'https://manursan2027.github.io/8051/';
+const VERSION = '1.4', PDF = 'Manual-8051.pdf', WEB = 'https://manursan2027.github.io/8051/';
 const manual = () => { const here = location.protocol === 'file:' ? [`<p><a href="${PDF}" target="_blank">Abrir la copia de este ordenador</a>. Debe estar en la misma carpeta que la aplicación.</p>`, WEB + PDF] : ['', PDF]; return I.ask('Manual de la aplicación', `<p>Guía completa en PDF: uso de la aplicación, introducción al 8051 y sus variantes, programación en C y ensamblador y explicación de todos los ejemplos.</p><p><a id="mdl" class="lnk" href="${here[1]}" download="${PDF}" target="_blank" rel="noopener">Descargar el manual en PDF</a></p>${here[0]}`, 'Cerrar', null, ''); };
 const about = () => I.ask('Acerca de', `<p><b>IDE 8051</b>, versión ${VERSION}</p><p>Editor, compilador de C, ensamblador, simulador y grabador por USB para microcontroladores 8051.</p><p>Incluye ${EJEMPLOS.length} ejemplos y admite ${Object.keys(BUILD51.DEVICES).length} modelos o familias de chips. Los proyectos se guardan solo en este navegador.</p>`, 'Cerrar', null, '');
 X.more.Ayuda = () => [['Manual en PDF…', '', manual], ['Acerca de…', '', about]];
