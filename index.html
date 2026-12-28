@@ -1535,8 +1535,8 @@ const old = D.DEF; D.DEF = () => ({ ...old(), dcm: { on: false, pin: 'P1.0', low
 // En la placa de ejemplo la LCD usa P3.4-P3.6, los mismos pines que en el montaje habitual activan los displays: van la una o los otros
 D.BOARDS = {
   'Placa de ejemplo con LCD 1602': { leds: { on: true, port: 2, low: true }, buttons: { on: true, port: 3, names: { 2: 'UP', 3: 'DOWN' } }, lcd: { on: true, port: 0, rs: 'P3.5', rw: 'P3.6', en: 'P3.4', lowNib: false, size: '16x2' }, seg: { on: false, port: 1, digPort: 3, digShift: 4, digits: 4, anode: true, digLow: true, digRev: true, rev: true, dec: 0 }, keypad: { on: false, port: 1, inv: false }, out: { on: false, buz: 'P3.1', buzLow: false, rel: '', relLow: false }, step: { on: false, port: 1, shift: 0, low: false }, temp: { on: false, pin: 'P3.7' }, ir: { on: false, pin: 'P3.2' } },
-  'Placa china con 74HC138 (A2, HC6800)': { leds: { on: true, port: 2, low: true }, buttons: { on: true, port: 3, names: { 1: 'K1', 0: 'K2', 2: 'K3', 3: 'K4' } }, seg: { on: true, port: 0, digPort: 2, digShift: 2, digits: 8, anode: false, digLow: true, digRev: true, rev: false, dec: 1 }, lcd: { on: false, port: 0, rs: 'P2.6', rw: 'P2.5', en: 'P2.7' }, keypad: { on: true, port: 1, inv: true }, out: { on: false, buz: 'P2.5', buzLow: true }, i2c: { on: false, scl: 'P2.1', sda: 'P2.0' }, temp: { on: false, pin: 'P3.7' }, rtc: { on: false, ce: 'P3.5', clk: 'P3.6', io: 'P3.4' }, hc: { on: false, dat: 'P3.4', clk: 'P3.6', lat: 'P3.5' }, mat: { on: false, row: 4, col: 0, rowLow: false, colLow: true }, xpt: { on: false, cs: 'P3.5', clk: 'P3.6', di: 'P3.4', do: 'P3.7' }, ir: { on: false, pin: 'P3.2' } },
-  'Placa china con 74HC573 (TX-1C)': { leds: { on: true, port: 1, low: true }, buttons: { on: true, port: 3, names: { 4: 'S2', 5: 'S3', 6: 'S4', 7: 'S5' } }, seg: { on: true, port: 0, digPort: 0, digShift: 0, digits: 6, anode: false, digLow: true, digRev: false, rev: false, dec: 2, la: 'P2.6', lb: 'P2.7' }, out: { on: true, buz: 'P2.3', buzLow: true }, temp: { on: false, pin: 'P2.2' } }
+  'Placa con 74HC138': { leds: { on: true, port: 2, low: true }, buttons: { on: true, port: 3, names: { 1: 'K1', 0: 'K2', 2: 'K3', 3: 'K4' } }, seg: { on: true, port: 0, digPort: 2, digShift: 2, digits: 8, anode: false, digLow: true, digRev: true, rev: false, dec: 1 }, lcd: { on: false, port: 0, rs: 'P2.6', rw: 'P2.5', en: 'P2.7' }, keypad: { on: true, port: 1, inv: true }, out: { on: false, buz: 'P2.5', buzLow: true }, i2c: { on: false, scl: 'P2.1', sda: 'P2.0' }, temp: { on: false, pin: 'P3.7' }, rtc: { on: false, ce: 'P3.5', clk: 'P3.6', io: 'P3.4' }, hc: { on: false, dat: 'P3.4', clk: 'P3.6', lat: 'P3.5' }, mat: { on: false, row: 4, col: 0, rowLow: false, colLow: true }, xpt: { on: false, cs: 'P3.5', clk: 'P3.6', di: 'P3.4', do: 'P3.7' }, ir: { on: false, pin: 'P3.2' } },
+  'Placa con 74HC573': { leds: { on: true, port: 1, low: true }, buttons: { on: true, port: 3, names: { 4: 'S2', 5: 'S3', 6: 'S4', 7: 'S5' } }, seg: { on: true, port: 0, digPort: 0, digShift: 0, digits: 6, anode: false, digLow: true, digRev: false, rev: false, dec: 2, la: 'P2.6', lb: 'P2.7' }, out: { on: true, buz: 'P2.3', buzLow: true }, temp: { on: false, pin: 'P2.2' } }
 };
 })(globalThis);
 </script>
@@ -6649,7 +6649,7 @@ void main(void)
     }
 }
 `, { leds: { on: false }, buttons: { on: true, port: 3, names: { 2: 'ONDA' } }, dac: { on: true, port: 1, ms: 20 } });
-add(C, 'Ocho displays con 74HC138 (placa china)', `/* Contador en los ocho displays de las placas chinas A2 y HC6800: segmentos en P0
+add(C, 'Ocho displays con 74HC138', `/* Contador en los ocho displays de una placa con 74HC138: segmentos en P0
    (cátodo común) y el 74HC138 en P2.2, P2.3 y P2.4 elige cuál se enciende. */
 #include <reg52.h>
 
@@ -6678,7 +6678,7 @@ void main(void)
         for (j = 0; j < 1000; j++) ;
     }
 }
-`, { ...off, ...JSON.parse(JSON.stringify({ seg: g.DISP51.BOARDS['Placa china con 74HC138 (A2, HC6800)'].seg })) });
+`, { ...off, ...JSON.parse(JSON.stringify({ seg: g.DISP51.BOARDS['Placa con 74HC138'].seg })) });
 add(M, 'Grabar sin apagar la placa', `/* Programa preparado para volver a grabarse sin tocar el interruptor.
    Grábelo una vez de la forma habitual. Después, en el diálogo de grabar, marque
    «Sin apagar la placa» a 9600 baudios: el IDE envía la orden y el chip salta solo
