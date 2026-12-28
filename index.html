@@ -4134,7 +4134,8 @@ function changes(b, c) { // qué ha cambiado entre una instantánea y el estado 
   const o = [], bank = c.sfr[0xD0] & 0x18; for (let a = 0; a < c.o.ram; a++) if (b.iram[a] !== c.iram[a]) o.push([a >= bank && a < bank + 8 ? 'R' + (a - bank) : `RAM ${hxa(a, 2)}`, hx(b.iram[a], 2), hx(c.iram[a], 2)]);
   for (let a = 128; a < 256; a++) { if (a === 0xD0) continue; if (b.sfr[a] !== c.sfr[a]) o.push([RG[a] || SFRNAME[a] || hxa(a, 2), hx(b.sfr[a], 2), hx(c.sfr[a], 2)]); }
   const par = v => { let p = 0; for (; v; v >>= 1) p ^= v & 1; return p; }, p0 = b.sfr[0xD0] & 0xFE | par(b.sfr[0xE0]), p1 = c.rdSfr(0xD0); for (let i = 7; i >= 0; i--) if ((p0 ^ p1) >> i & 1) o.push([FL[i], String(p0 >> i & 1), String(p1 >> i & 1)]);
-  if (b.xram && c.xram) for (let a = 0; a < 65536 && o.length < 200; a++) if (b.xram[a] !== c.xram[a]) o.push([`XDATA ${hxa(a, 4)}`, hx(b.xram[a], 2), hx(c.xram[a], 2)]); return o;
+  const X = b.xram && b.xram.pages, was = a => X ? X[a >> 8][a & 255] : b.xram[a]; // la instantánea guarda la XRAM por páginas de 256 bytes
+  if (b.xram && c.xram) for (let a = 0; a < 65536 && o.length < 200; a++) if (was(a) !== c.xram[a]) o.push([`XDATA ${hxa(a, 4)}`, hx(was(a), 2), hx(c.xram[a], 2)]); return o;
 }
 // ================= comparación de textos por líneas =================
 function diff(a, b) { // [[tipo ' ' | '-' | '+', línea, n.º en a, n.º en b]]
