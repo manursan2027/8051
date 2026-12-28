@@ -7052,6 +7052,250 @@ void main(void)
     }
 }
 `, { ...off, leds: { on: true, port: 4, low: false }, hc: { on: true, dat: 'P3.0', clk: 'P3.1', lat: 'P2.0' } });
+add('Mi placa', 'Puerto serie por interrupciones', `/* Puerto serie por interrupciones con memoria intermedia, a 9600 baudios.
+   Una luz recorre los LED de P2 y no se detiene mientras se recibe o se envía texto.
+   Órdenes: 1 a 9 cambian la velocidad de la luz y ? muestra la ayuda. */
+#include <reg52.h>
+
+#define N_RX  16                               /* tamaños: potencias de 2 */
+#define N_TX  32
+
+unsigned char idata rx[N_RX], tx[N_TX];
+volatile unsigned char rx_pon, rx_saca;        /* dónde se escribe y dónde se lee */
+volatile unsigned char tx_pon, tx_saca;
+volatile bit enviando, perdido;
+volatile unsigned char tics;                   /* avanza cada 10 ms */
+
+char code ayuda[] = "\\r\\nPulse de 1 (rapido) a 9 (lento) para cambiar la luz.\\r\\n"
+                    "Este texto se envia mientras la luz sigue su recorrido,\\r\\n"
+                    "sin que el programa principal espere a cada letra.\\r\\n";
+char code cambio[] = " Velocidad cambiada\\r\\n";
+char code lleno[] = "\\r\\nSe ha perdido algun caracter\\r\\n";
+
+void serie(void) interrupt 4
+{
+    unsigned char sig;
+    if (RI) {                                  /* ha llegado un carácter */
+        RI = 0;
+        sig = (rx_pon + 1) & (N_RX - 1);
+        if (sig != rx_saca) { rx[rx_pon] = SBUF; rx_pon = sig; }
+        else perdido = 1;                      /* no cabe */
+    }
+    if (TI) {                                  /* ha salido el anterior */
+        TI = 0;
+        if (tx_saca != tx_pon) {
+            SBUF = tx[tx_saca];
+            tx_saca = (tx_saca + 1) & (N_TX - 1);
+        } else enviando = 0;
+    }
+}
+void reloj(void) interrupt 1
+{
+    TH0 = 0xDC; TL0 = 0x00;                    /* 9216 ciclos: 10 ms */
+    tics++;
+}
+bit envia(unsigned char c)                     /* devuelve 0 si no hay sitio; no espera */
+{
+    unsigned char sig = (tx_pon + 1) & (N_TX - 1);
+    if (sig == tx_saca) return 0;
+    tx[tx_pon] = c;
+    tx_pon = sig;                              /* primero se guarda y después se avisa */
+    if (!enviando) { enviando = 1; TI = 1; }   /* arranca el envío */
+    return 1;
+}
+void main(void)
+{
+    char code *texto = ayuda;                  /* lo que queda por enviar */
+    unsigned char c, luz = 0x01, ritmo = 5, antes = 0;
+
+    TMOD = 0x21;                               /* Timer 1: baudios. Timer 0: 10 ms */
+    TH1 = TL1 = 0xFD; TR1 = 1;
+    SCON = 0x50;
+    TH0 = 0xDC; TR0 = 1;
+    ES = 1; ET0 = 1; EA = 1;
+
+    while (1) {
+        if ((unsigned char)(tics - antes) >= ritmo * 4) {
+            antes = tics;
+            P2 = ~luz;                         /* los LED se encienden con 0 */
+            luz = luz << 1 | luz >> 7;
+        }
+        if (*texto) { if (envia(*texto)) texto++; }
+        else if (perdido) { perdido = 0; texto = lleno; }
+        else if (rx_saca != rx_pon) {          /* hay algo recibido */
+            c = rx[rx_saca];
+            rx_saca = (rx_saca + 1) & (N_RX - 1);
+            envia(c);                          /* eco */
+            if (c >= '1' && c <= '9') { ritmo = c - '0'; texto = cambio; }
+            else if (c == '?') texto = ayuda;
+        }
+    }
+}
+`, mine());
+add('Mi placa', 'Medir un tiempo con la patilla GATE', `/* Tiempo entre dos pulsaciones de UP, en milisegundos, en los cuatro displays.
+   Con GATE = 1 el Timer 0 solo cuenta mientras P3.2 (INT0) está a 1, es decir, con UP suelto.
+   Al pulsar, el contador se detiene solo, sin el retraso de la interrupción.
+   DOWN pone la medida a cero. Los LED de P2 cuentan las medidas en binario. */
+#include <reg52.h>
+
+sbit UP   = P3^2;
+sbit DOWN = P3^3;
+
+#define REFRESCO (65536 - 1843)                /* 2 ms */
+#define REBOTE   18432                         /* 20 ms, en ciclos de máquina */
+
+unsigned char code numero[10] = {
+    0x03, 0x9F, 0x25, 0x0D, 0x99, 0x49, 0x41, 0x1F, 0x01, 0x09
+};
+unsigned char cifra[4];                        /* cifra[0] = unidades */
+volatile unsigned char vueltas;                /* desbordamientos: 71 ms cada uno */
+volatile unsigned long ciclos;
+volatile bit nueva;
+
+void pulsado(void) interrupt 0                 /* flanco de bajada: acaba la medida */
+{
+    union { unsigned long l; unsigned char b[4]; } t;
+    if (TF0) { TF0 = 0; if (vueltas < 255) vueltas++; }
+    t.b[0] = 0; t.b[1] = vueltas; t.b[2] = TH0; t.b[3] = TL0;
+    vueltas = 0; TH0 = 0; TL0 = 0;             /* con P3.2 a 0 el contador está parado */
+    if (t.l >= REBOTE) { ciclos = t.l; nueva = 1; }      /* lo más breve son rebotes */
+}
+void desborda(void) interrupt 1
+{
+    if (vueltas < 255) vueltas++;
+}
+void refresco(void) interrupt 3                /* un display cada 2 ms */
+{
+    static unsigned char d = 0;
+    TH1 = REFRESCO >> 8; TL1 = REFRESCO;
+    P3 |= 0xF0;                                /* no altera P3.2 ni P3.3 */
+    P1 = numero[cifra[d]];
+    P3 &= ~(0x10 << d);
+    d = (d + 1) & 3;
+}
+void muestra(unsigned int n)
+{
+    unsigned char i;
+    for (i = 0; i < 4; i++) { cifra[i] = n % 10; n /= 10; }
+}
+void main(void)
+{
+    unsigned long ms;
+    unsigned char medidas = 0;
+    TMOD = 0x19;                               /* Timer 0: 16 bits y GATE. Timer 1: 16 bits */
+    IT0 = 1;                                   /* INT0 por flanco */
+    EX0 = 1; ET0 = 1; ET1 = 1; EA = 1;
+    TR0 = 1; TR1 = 1;
+    while (1) {
+        if (nueva) {
+            EX0 = 0; ms = ciclos; nueva = 0; EX0 = 1;    /* copia sin que cambie a medias */
+            ms = ms * 10 / 9216;               /* 921,6 ciclos por milisegundo */
+            muestra(ms > 9999 ? 9999 : ms);
+            P2 = ~++medidas;
+        }
+        if (!DOWN) { muestra(0); medidas = 0; P2 = 0xFF; }
+    }
+}
+`, mine());
+add('Mi placa', 'Watchdog: recuperarse de un bloqueo', `/* Watchdog: si el programa se bloquea, el chip se reinicia solo.
+   Funcionamiento normal: una luz recorre los LED de P2.
+   Al pulsar UP el programa entra a propósito en un bucle sin salida. Algo más de un segundo
+   después, el watchdog reinicia el chip y los ocho LED destellan tres veces para indicarlo.
+   Al encender la placa no destellan: el bit POF distingue los dos casos. */
+#include <reg52.h>
+
+sfr WDT_CONTR = 0xE1;                          /* propio de los STC89 */
+#define VIVO   (WDT_CONTR = 0x34)              /* en marcha y a cero: 1,1 s */
+#define POF    0x10                            /* bit de PCON: ha faltado la alimentación */
+
+sbit UP = P3^2;
+
+void retardo_ms(unsigned int ms)
+{
+    unsigned int i, j;
+    for (i = 0; i < ms; i++)
+        for (j = 0; j < 113; j++) ;
+}
+void main(void)
+{
+    unsigned char i, luz = 0x01;
+
+    if (PCON & POF) PCON &= ~POF;              /* encendido normal */
+    else for (i = 0; i < 3; i++) {             /* reinicio del watchdog */
+        P2 = 0x00; retardo_ms(150);
+        P2 = 0xFF; retardo_ms(150);
+    }
+    while (!UP) ;                              /* espera a que se suelte */
+    VIVO;
+    while (1) {
+        P2 = ~luz;
+        luz = luz << 1 | luz >> 7;
+        retardo_ms(100);
+        if (!UP) while (1) ;                   /* bloqueo provocado */
+        VIVO;                                  /* solo aquí, nunca en una interrupción */
+    }
+}
+`, mine());
+g.EJEMPLOS.push({ name: 'Comprobar la memoria de programa', cat: 'Mi placa', board: mine(), files: { 'main.c': `/* El programa suma su propio código al arrancar y compara el resultado con el valor
+   guardado en suma.a51. Así detecta una grabación incompleta o una memoria dañada.
+   Displays: la suma en hexadecimal. LED fijos: coincide. LED intermitentes: no coincide.
+   UP simula un error: la suma se calcula con un byte cambiado.
+   Al modificar el programa, la suma cambia: copie en suma.a51 el valor de los displays. */
+#include <reg52.h>
+
+#define FIN  0x7FE                             /* se suma de 0000H a 07FDH */
+
+sbit UP = P3^2;
+
+extern unsigned int code SUMA;                 /* está en 07FEH, fuera de lo que se suma */
+
+unsigned char code hexa[16] = {                /* 0 a 9, A, b, C, d, E, F */
+    0x03, 0x9F, 0x25, 0x0D, 0x99, 0x49, 0x41, 0x1F,
+    0x01, 0x09, 0x11, 0xC1, 0x63, 0x85, 0x61, 0x71
+};
+unsigned char cifra[4];
+volatile unsigned char tics;
+
+void refresco(void) interrupt 1                /* un display cada 2 ms */
+{
+    static unsigned char d = 0;
+    TH0 = 0xF8; TL0 = 0xCD;
+    P3 |= 0xF0;
+    P1 = hexa[cifra[d]];
+    P3 &= ~(0x10 << d);
+    d = (d + 1) & 3;
+    tics++;
+}
+unsigned int calcula(void)
+{
+    unsigned char code *p = 0;
+    unsigned int s = 0;
+    do s += *p++; while (p != (unsigned char code *)FIN);
+    return s;
+}
+void main(void)
+{
+    unsigned int s;
+    TMOD = 0x01; ET0 = 1; EA = 1; TR0 = 1;
+    while (1) {
+        s = calcula();
+        if (!UP) s ^= 1;
+        cifra[0] = s & 15;
+        cifra[1] = s >> 4 & 15;
+        cifra[2] = s >> 8 & 15;
+        cifra[3] = s >> 12;
+        if (s == SUMA) P2 = 0x00;              /* los ocho encendidos */
+        else P2 = tics & 0x80 ? 0x00 : 0xFF;   /* cambian cada cuarto de segundo */
+    }
+}
+`, 'suma.a51': `; Suma prevista de los bytes 0000H a 07FDH.
+; Con el DW en 07FEH el archivo grabado ocupa 2 KB justos y no queda nada sin definir.
+        PUBLIC  SUMA
+        CSEG    AT 07FEH
+SUMA:   DW      05C0EH
+
+        END
+` } });
 })(globalThis);
 </script>
 <script>
@@ -7059,7 +7303,7 @@ void main(void)
 (function (g) {
 'use strict';
 g.HISTORIAL = [
-  ['1.6', 'Validación y seguridad de la grabación', ['Aviso cuando una variable de C con _at_ ocupa un banco de registros en uso o la memoria de otra variable.', 'Hasta tres intentos por bloque durante la grabación. También se repite un bloque si no llega su confirmación. Si se interrumpe, se indica en qué punto y qué hacer.', '«Paso atrás» restaura también la gráfica del convertidor DAC.', 'Rechazo de objetos cortados entre dos registros y de los que contienen datos o ajustes fuera de su segmento.', 'Dos pestañas abiertas ya no pierden un proyecto si guardan en el mismo instante.', 'Aviso en el simulador cuando la pila retrocede por debajo de la dirección 00H.', 'RAM externa de la placa en las opciones del proyecto, aplicada al compilar, al simular y antes de grabar.', 'Curso ampliado a 44 lecciones, con figuras, programas para simular, 132 preguntas y 44 ejercicios que la aplicación corrige.', 'Los campos de bits con signo de C conservan el signo al leerlos.', 'La multitarea funciona también con los modelos COMPACT y LARGE.', 'Aviso cuando el ensamblador utiliza una variable como si estuviera en otra memoria.', 'Las operaciones con float conservan el valor infinito.', 'Más de 17 000 comprobaciones automáticas nuevas y registro de incidencias.']],
+  ['1.6', 'Validación y seguridad de la grabación', ['Aviso cuando una variable de C con _at_ ocupa un banco de registros en uso o la memoria de otra variable.', 'Hasta tres intentos por bloque durante la grabación. También se repite un bloque si no llega su confirmación. Si se interrumpe, se indica en qué punto y qué hacer.', '«Paso atrás» restaura también la gráfica del convertidor DAC.', 'Rechazo de objetos cortados entre dos registros y de los que contienen datos o ajustes fuera de su segmento.', 'Dos pestañas abiertas ya no pierden un proyecto si guardan en el mismo instante.', 'Aviso en el simulador cuando la pila retrocede por debajo de la dirección 00H.', 'RAM externa de la placa en las opciones del proyecto, aplicada al compilar, al simular y antes de grabar.', 'Curso ampliado a 44 lecciones, con figuras, programas para simular, 132 preguntas y 44 ejercicios que la aplicación corrige.', 'Los campos de bits con signo de C conservan el signo al leerlos.', 'La multitarea funciona también con los modelos COMPACT y LARGE.', 'Aviso cuando el ensamblador utiliza una variable como si estuviera en otra memoria.', 'Cuatro ejemplos nuevos: puerto serie por interrupciones, medida de tiempos con GATE, watchdog y comprobación de la memoria de programa. En total, 62.', 'Las operaciones con float conservan el valor infinito.', 'Más de 17 000 comprobaciones automáticas nuevas y registro de incidencias.']],
   ['1.5', 'Placa de ejemplo e histórico', ['Anexo del manual con la descripción de una placa de ejemplo: módulos, conectores, cableados y comprobación.', 'Esquema eléctrico completo de la placa, dividido en 14 figuras.', 'Órdenes renombradas: «Abrir .uvproj» y «Exportar como .uvproj».', 'Histórico de versiones en el menú Ayuda y al final del manual.']],
   ['1.4', 'Ensamblador ampliado', ['Macros con el signo %, con parámetros, condiciones, repeticiones y operaciones con textos.', 'Orden de los operadores corregido en las expresiones del ensamblador y en las condiciones #if.', 'Comprobación de la zona de memoria de cada operando.', 'Condiciones de colocación de los segmentos: BITADDRESSABLE, INBLOCK, INPAGE, PAGE y AT.', 'Nombres para los registros con EQU y control $NOMOD51.', 'Reloj del puerto serie en modo 0 en el simulador.', 'Cableado preparado para una placa con pantalla LCD.', 'Seis ejemplos nuevos: LCD de la placa, ascensor, tres en raya, dos ondas simultáneas, macros y ocho salidas por el puerto serie. En total, 58.']],
   ['1.3', 'Grabación más segura', ['Comparación del modelo de chip, el cristal y los periodos por ciclo con el proyecto antes de borrar el chip.', 'Rechazo de cabeceras inexistentes y de archivos HEX con un final incorrecto.', 'Saltos correctos en el límite superior de la memoria.', 'Aviso cuando una variable coincide con un banco de registros en uso.', 'Opción para detener la compilación si dos reservas ocupan la misma memoria.']],
